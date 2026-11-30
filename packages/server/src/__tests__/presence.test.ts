@@ -24,6 +24,7 @@ import { initPresence } from '../services/PresenceService';
 import { startDb, stopDb, clearDb, makeConversation, HOST_ID, GUEST_ID, STRANGER_ID } from './helpers/db';
 
 const GRACE = 300;
+const REMOTE_DEADLINE = 250;
 const HOST_B = 'ddddddddddddddddddddddd4';
 type Update = { userId: string; visible: boolean; online: boolean; at: string };
 type WatchAck = { success: boolean; userId?: string; visible?: boolean; online?: boolean; at?: string | null; code?: string };
@@ -96,7 +97,7 @@ beforeAll(async () => {
   io = createSocketServer(httpServer);
   io.use(socketAuthMiddleware);
   const chatService = new ChatService();
-  presence = initPresence(new PresenceService(io, chatService, { graceMs: GRACE }));
+  presence = initPresence(new PresenceService(io, chatService, { graceMs: GRACE, remoteDeadlineMs: REMOTE_DEADLINE }));
   registerMessageEvents(io, chatService);
   registerTypingEvents(io);
   registerPresenceEvents(io, presence);
@@ -668,5 +669,61 @@ describe('races and failures (M1, M3, M4)', () => {
     expect((await putShare(HOST_ID, false)).status).toBe(200);
     await sleep(300);
     expect(r.n).toBe(1);
+  });
+});
+
+describe('other instances that cannot answer (Redis outage, stuck instance)', () => {
+  type Svc = { size: { n: number; until: number } | null };
+  test('Redis down while another instance was known: the leave is still announced, decided locally', async () => {
+    const conv = await talk();
+    const host = await connect(HOST_ID);
+    const guest = await connect(GUEST_ID);
+    const seen = updates(guest);
+    await watch(guest, conv);
+    const adapter = io.of('/').adapter as unknown as { serverCount: () => Promise<number> };
+    const realCount = adapter.serverCount;
+    const ioAsk = io as unknown as { serverSideEmitWithAck: (...a: unknown[]) => Promise<unknown[]> };
+    const realAsk = ioAsk.serverSideEmitWithAck;
+    (presence as unknown as Svc).size = { n: 2, until: Date.now() + 60_000 }; // "two instances", cached
+    adapter.serverCount = async () => {
+      throw new Error('Connection is closed.');
+    };
+    ioAsk.serverSideEmitWithAck = () => new Promise(() => {}); // the adapter swallows the error and never calls back
+    try {
+      const left = Date.now();
+      host.disconnect();
+      await waitUntil(() => seen.some((u) => !u.online), GRACE + 1500);
+      expect(Math.abs(Date.parse(seen.find((u) => !u.online)!.at) - left)).toBeLessThan(200);
+    } finally {
+      adapter.serverCount = realCount;
+      ioAsk.serverSideEmitWithAck = realAsk;
+      (presence as unknown as Svc).size = null;
+    }
+  });
+
+  test('another instance that never answers: bounded, then decided locally', async () => {
+    const conv = await talk();
+    const host = await connect(HOST_ID);
+    const guest = await connect(GUEST_ID);
+    const seen = updates(guest);
+    await watch(guest, conv);
+    const adapter = io.of('/').adapter as unknown as { serverCount: () => Promise<number> };
+    const realCount = adapter.serverCount;
+    const ioAsk = io as unknown as { serverSideEmitWithAck: (...a: unknown[]) => Promise<unknown[]> };
+    const realAsk = ioAsk.serverSideEmitWithAck;
+    adapter.serverCount = async () => 2;
+    (presence as unknown as Svc).size = null;
+    ioAsk.serverSideEmitWithAck = () => new Promise(() => {});
+    try {
+      const snap = (await watch(guest, conv)) as WatchAck; // a watch is bounded too
+      expect(snap).toMatchObject({ visible: true, online: true });
+      host.disconnect();
+      // grace + deadline, one retry (grace + deadline), then the local decision
+      await waitUntil(() => seen.some((u) => !u.online), 2 * (GRACE + REMOTE_DEADLINE) + 1500);
+    } finally {
+      adapter.serverCount = realCount;
+      ioAsk.serverSideEmitWithAck = realAsk;
+      (presence as unknown as Svc).size = null;
+    }
   });
 });

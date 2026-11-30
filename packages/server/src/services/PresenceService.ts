@@ -51,6 +51,8 @@ type UserState = {
 
 const CLUSTER_SIZE_TTL_MS = 30_000;
 const CLUSTER_SIZE_FAILED_TTL_MS = 5_000;
+// above the Redis adapter's own 5 s request timeout: its error comes first when it does answer
+const REMOTE_DEADLINE_MS = 6_000;
 const WARN_INTERVAL_MS = 5 * 60 * 1000;
 const iso = (ms: number): string => new Date(ms).toISOString();
 const fail = (code: string, error: string): PresenceWatchResponse => ({ success: false, code, error });
@@ -59,6 +61,7 @@ export class PresenceService {
   private readonly users = new Map<string, UserState>();
   private readonly repo = new PresenceRepository();
   private readonly graceMs: number;
+  private readonly remoteDeadlineMs: number;
   private readonly logger = baseLogger.child({ module: 'presence' });
   private clusterWarnedAt = 0;
   private size: { n: number; until: number } | null = null;
@@ -66,9 +69,10 @@ export class PresenceService {
   constructor(
     private readonly io: TypedServer,
     private readonly chatService: ChatService,
-    opts: { graceMs?: number } = {}
+    opts: { graceMs?: number; remoteDeadlineMs?: number } = {}
   ) {
     this.graceMs = opts.graceMs ?? CHAT_CONFIG.PRESENCE_OFFLINE_GRACE_MS;
+    this.remoteDeadlineMs = opts.remoteDeadlineMs ?? REMOTE_DEADLINE_MS;
     // Other instances: "what do you see of this user?" / "drop this hider's watches".
     io.on('presence:query', (userId: unknown, cb: unknown) => {
       if (typeof cb !== 'function') return;
@@ -232,14 +236,32 @@ export class PresenceService {
     }
   }
 
-  /** The other instances' views of the user ([] alone); null = they could not be asked. */
+  /**
+   * The other instances' views of the user ([] when alone, or when Redis is down:
+   * then this instance decides on its own, as everything else does in an outage);
+   * null = another instance did not answer in time.
+   */
   private async remoteViews(userId: string): Promise<PresenceView[] | null> {
     if ((await this.clusterSize()) <= 1) return [];
+    // A fresh count before asking: it fails fast while Redis is down, whereas the
+    // adapter's serverSideEmitWithAck then swallows its own error and never answers.
+    this.size = null;
+    if ((await this.clusterSize()) <= 1) return [];
+    let timer: NodeJS.Timeout | undefined;
+    const ask = this.io.serverSideEmitWithAck('presence:query', userId);
+    ask.catch(() => undefined); // a late rejection after the deadline must not go unhandled
     try {
-      return await this.io.serverSideEmitWithAck('presence:query', userId);
+      return await Promise.race([
+        ask,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('other instances did not answer in time')), this.remoteDeadlineMs);
+        }),
+      ]);
     } catch (error) {
       this.warnCluster(error);
       return null;
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 
