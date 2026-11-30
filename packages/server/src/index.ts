@@ -7,7 +7,9 @@ import { socketAuthMiddleware } from './middleware/socketAuth';
 import { messagingSocketGate } from './middleware/messagingGate';
 import { registerMessageEvents } from './events/messageEvents';
 import { registerTypingEvents } from './events/typingEvents';
+import { registerPresenceEvents } from './events/presenceEvents';
 import { ChatService } from './services/ChatService';
+import { PresenceService, initPresence } from './services/PresenceService';
 import { conversationRoutes } from './routes/conversationRoutes';
 import { getRedisClient } from './lib/redis';
 import { createShutdown } from './lib/shutdown';
@@ -108,6 +110,7 @@ async function startServer() {
     // Register event handlers
     registerMessageEvents(io, chatService);
     registerTypingEvents(io);
+    registerPresenceEvents(io, initPresence(new PresenceService(io, chatService)));
 
     // Start server
     httpServer.listen(PORT, () => {
