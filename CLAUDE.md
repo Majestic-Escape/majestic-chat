@@ -220,6 +220,6 @@ Two caveats that are easy to get wrong:
 - `user.website/src/contexts/UnreadCountContext.jsx`
 - `user.website/src/app/(landing)/messages/Messaging.jsx` — guest UI
 - `user.website/src/app/host/inbox/page.jsx` — host UI
-- `user.website/src/lib/chat/presence.js`, `src/components/chat/PresenceSubtitle.jsx`, `src/components/privacy-settings.jsx` — presence line and the privacy switch
+- `user.website/src/lib/chat/presence.js`, `src/components/chat/PresenceSubtitle.jsx`, `src/components/privacy-settings.jsx`: presence line and the privacy switch
 
 Any breaking change to event names, payload shapes, or REST response shapes requires coordinated updates in the above files. Ship the shared types first, server second, consumers last.
