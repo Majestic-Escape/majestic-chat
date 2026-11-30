@@ -1,6 +1,7 @@
 // Types
 export * from './types/chat.types';
 export * from './types/socket.types';
+export * from './types/presence.types';
 
 // Errors
 export * from './errors/ChatError';

@@ -20,6 +20,16 @@ export const CHAT_CONFIG = {
   LIGHT_EVENTS_PER_MINUTE: 300,
   CONVERSATIONS_PER_MINUTE: 20,
   UPLOADS_PER_HOUR: 30,
+  // Presence (online / last seen). Watching costs a lookup and a cluster
+  // check, so it has its own small budget; a visibility flip is free unless
+  // it changes the user's state.
+  PRESENCE_WATCH_PER_MINUTE: 30,
+  PRESENCE_SET_PER_MINUTE: 60,
+  PRESENCE_SETTINGS_PER_MINUTE: 10,
+  // A user whose last visible tab went away (closed, reloaded, hidden) still
+  // shows "online" this long, so a reload or a quick app switch is not
+  // announced as leaving. Their last seen is the moment they left, not this.
+  PRESENCE_OFFLINE_GRACE_MS: 10000,
 
   // Wire bounds
   MAX_CLIENT_MESSAGE_ID_LENGTH: 128,
@@ -45,3 +55,6 @@ export const CHAT_CONFIG = {
 
 export const getRoomName = (conversationId: string): string =>
   `${CHAT_CONFIG.ROOM_PREFIX}${conversationId}`;
+
+/** Sockets watching one user's online / last seen (joined only via presence:watch). */
+export const getPresenceRoom = (userId: string): string => `presence:${userId}`;

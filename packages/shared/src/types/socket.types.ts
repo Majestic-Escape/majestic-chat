@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { Message, MessageContentSchema, MessageTypeSchema, ReplyToInputSchema, OBJECT_ID_RE } from "./chat.types";
+import { PresenceSetInput, PresenceState, PresenceWatchResponse } from "./presence.types";
 import { CHAT_CONFIG } from "../constants/config";
 
 // Every client→server payload is validated against one of these before any
@@ -58,6 +59,14 @@ export interface ClientToServerEvents {
   "conversation:leave": (data: { conversationId: string }) => void;
   "typing:start": (data: { conversationId: string }) => void;
   "typing:stop": (data: { conversationId: string }) => void;
+  "presence:set": (data: PresenceSetInput) => void;
+  // Watch the other participant of this conversation (one watch per socket;
+  // a new one replaces it). The ack is the current state.
+  "presence:watch": (
+    data: { conversationId: string },
+    callback: (response: PresenceWatchResponse) => void,
+  ) => void;
+  "presence:unwatch": () => void;
 }
 
 export interface ServerToClientEvents {
@@ -91,6 +100,10 @@ export interface ServerToClientEvents {
   // Sent just before the server drops a socket because an admin switched
   // messaging off; clients must hide messaging and not reconnect.
   "messaging:disabled": () => void;
+  // The watched user came online / went offline (`at` = since when / last seen).
+  "presence:update": (data: PresenceState & { userId: string; visible: true; online: boolean; at: string }) => void;
+  // A privacy switch changed (yours or the watched user's): watch again.
+  "presence:reset": () => void;
 }
 
 export interface InterServerEvents {
@@ -104,4 +117,10 @@ export interface SocketData {
     role?: string;
   };
   joinedRooms: Set<string>;
+  // Presence: is this socket's page visible now, since when, when it last
+  // stopped being visible, and the one presence room it watches.
+  active?: boolean;
+  activeSince?: number;
+  lastActiveAt?: number;
+  presenceRoom?: string;
 }
