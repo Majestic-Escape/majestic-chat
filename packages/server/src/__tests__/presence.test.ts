@@ -70,6 +70,18 @@ async function waitUntil(fn: () => boolean, ms = 3000): Promise<void> {
 const inRoom = (s: ClientSocket, userId: string) => io.sockets.adapter.rooms.get(getPresenceRoom(userId))?.has(s.id as string) === true;
 const stored = async (userId: string) => (await mongoose.connection.db!.collection('presences').findOne({ _id: userId } as never)) as { lastSeenAt?: Date; hidden?: boolean } | null;
 const count = (name: string, coll = 'presences') => commands.filter((c) => c.name === name && c.coll === coll).length;
+/** A message from each sender, straight into the collection (only its existence matters here). */
+async function wrote(conversationId: string, ...senders: string[]): Promise<void> {
+  for (const senderId of senders) {
+    await mongoose.connection.db!.collection('messages').insertOne({ conversationId, senderId, content: { text: 'hi' }, type: 'text', clientMessageId: 'c-' + Math.random().toString(36).slice(2), readBy: [], createdAt: new Date() });
+  }
+}
+/** A conversation both people have written in (presence is shown only to someone the other person wrote to). */
+async function talk(opts: { hostId?: string; guestId?: string; propertyId?: string } = {}): Promise<string> {
+  const id = await makeConversation(opts);
+  await wrote(id, opts.hostId ?? HOST_ID, opts.guestId ?? GUEST_ID);
+  return id;
+}
 
 beforeAll(async () => {
   await startDb({ monitorCommands: true });
@@ -107,7 +119,7 @@ beforeEach(async () => {
 
 describe('who counts as online', () => {
   test('opt-in: a socket that never says it is visible is never online', async () => {
-    const conv = await makeConversation();
+    const conv = await talk();
     const guest = await connect(GUEST_ID);
     const seen = updates(guest);
     expect(await watch(guest, conv)).toMatchObject({ success: true, userId: HOST_ID, visible: true, online: false, at: null });
@@ -119,7 +131,7 @@ describe('who counts as online', () => {
   });
 
   test('online is announced at once to a watcher', async () => {
-    const conv = await makeConversation();
+    const conv = await talk();
     const guest = await connect(GUEST_ID);
     const seen = updates(guest);
     await watch(guest, conv);
@@ -131,7 +143,7 @@ describe('who counts as online', () => {
   });
 
   test('offline comes after the grace, stamped with the moment they left', async () => {
-    const conv = await makeConversation();
+    const conv = await talk();
     const host = await connect(HOST_ID);
     const guest = await connect(GUEST_ID);
     const seen = updates(guest);
@@ -148,7 +160,7 @@ describe('who counts as online', () => {
   });
 
   test('a reload inside the grace is never announced as leaving', async () => {
-    const conv = await makeConversation();
+    const conv = await talk();
     const host = await connect(HOST_ID);
     const guest = await connect(GUEST_ID);
     const seen = updates(guest);
@@ -161,7 +173,7 @@ describe('who counts as online', () => {
   });
 
   test('a hidden tab goes offline after the grace; visible again comes back online', async () => {
-    const conv = await makeConversation();
+    const conv = await talk();
     const host = await connect(HOST_ID);
     const guest = await connect(GUEST_ID);
     const seen = updates(guest);
@@ -177,7 +189,7 @@ describe('who counts as online', () => {
   });
 
   test('one visible tab keeps the user online while another is hidden or closed', async () => {
-    const conv = await makeConversation();
+    const conv = await talk();
     const tab1 = await connect(HOST_ID);
     const tab2 = await connect(HOST_ID);
     const guest = await connect(GUEST_ID);
@@ -202,35 +214,40 @@ describe('who counts as online', () => {
   });
 
   test('a change during the cluster check aborts the offline (no stale "left")', async () => {
-    const conv = await makeConversation();
+    const conv = await talk();
     const host = await connect(HOST_ID);
     const guest = await connect(GUEST_ID);
     const seen = updates(guest);
     await watch(guest, conv);
+    // pretend there is a second instance whose answer is slow
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
-    const realIn = io.in.bind(io);
-    (io as unknown as { in: unknown }).in = (room: string) => {
-      const op = realIn(room);
-      const realFetch = op.fetchSockets.bind(op);
-      return Object.assign(op, { fetchSockets: async () => { const r = await realFetch(); await gate; return r; } });
+    const svc = presence as unknown as { clusterSize: () => Promise<number> };
+    const realSize = svc.clusterSize;
+    const ioAsk = io as unknown as { serverSideEmitWithAck: (...a: unknown[]) => Promise<unknown[]> };
+    const realAsk = ioAsk.serverSideEmitWithAck;
+    svc.clusterSize = async () => 2;
+    ioAsk.serverSideEmitWithAck = async () => {
+      await gate;
+      return [];
     };
     try {
       host.disconnect();
-      await sleep(GRACE + 50); // the settle is now waiting inside the cluster check
+      await sleep(GRACE + 50); // the settle is now waiting for the other instance
       await connect(HOST_ID); // back before it finished
       release();
       await sleep(300);
       expect(seen.filter((u) => !u.online)).toEqual([]);
     } finally {
-      (io as unknown as { in: unknown }).in = realIn;
+      svc.clusterSize = realSize;
+      ioAsk.serverSideEmitWithAck = realAsk;
     }
   });
 });
 
 describe('watching', () => {
   test('a stranger learns nothing (same answer as an unknown conversation)', async () => {
-    const conv = await makeConversation();
+    const conv = await talk();
     const stranger = await connect(STRANGER_ID);
     const foreign = await watch(stranger, conv);
     const unknown = await watch(stranger, 'eeeeeeeeeeeeeeeeeeeeeee5');
@@ -244,7 +261,7 @@ describe('watching', () => {
     for (const junk of [undefined, null, 42, 'x', { $ne: null }, '../../etc']) {
       expect(await watch(guest, junk)).toMatchObject({ success: false, code: ErrorCode.VALIDATION_ERROR });
     }
-    const conv = await makeConversation();
+    const conv = await talk();
     guest.emit(SOCKET_EVENTS.PRESENCE_WATCH as never, { conversationId: conv } as never);
     await sleep(150);
     expect(inRoom(guest, HOST_ID)).toBe(false);
@@ -252,7 +269,7 @@ describe('watching', () => {
   });
 
   test('snapshot: online since the earliest visible tab; offline with the stored last seen', async () => {
-    const conv = await makeConversation();
+    const conv = await talk();
     const guest = await connect(GUEST_ID);
     const t0 = Date.now();
     const host = await connect(HOST_ID);
@@ -269,21 +286,23 @@ describe('watching', () => {
     expect(Math.abs(Date.parse(off.at as string) - left)).toBeLessThan(300);
   });
 
-  test('a hidden tab that is still connected counts as last seen when it went hidden', async () => {
-    const conv = await makeConversation();
+  test('a hidden tab is still Online inside the grace, then last seen when it went hidden', async () => {
+    const conv = await talk();
     const host = await connect(HOST_ID);
     const hiddenAt = Date.now();
     host.emit(SOCKET_EVENTS.PRESENCE_SET as never, { active: false } as never);
     await sleep(50);
     const guest = await connect(GUEST_ID);
+    expect(await watch(guest, conv)).toMatchObject({ visible: true, online: true }); // same as anyone already watching
+    await sleep(GRACE + 200);
     const snap = (await watch(guest, conv)) as WatchAck;
     expect(snap).toMatchObject({ visible: true, online: false });
     expect(Math.abs(Date.parse(snap.at as string) - hiddenAt)).toBeLessThan(200);
   });
 
   test('switching threads: only the newly watched person is followed', async () => {
-    const convA = await makeConversation();
-    const convB = await makeConversation({ hostId: HOST_B, propertyId: 'prop-2' });
+    const convA = await talk();
+    const convB = await talk({ hostId: HOST_B, propertyId: 'prop-2' });
     const guest = await connect(GUEST_ID);
     const seen = updates(guest);
     await watch(guest, convA);
@@ -298,8 +317,8 @@ describe('watching', () => {
   });
 
   test('back-to-back watches end on the last one (serialised)', async () => {
-    const convA = await makeConversation();
-    const convB = await makeConversation({ hostId: HOST_B, propertyId: 'prop-2' });
+    const convA = await talk();
+    const convB = await talk({ hostId: HOST_B, propertyId: 'prop-2' });
     const guest = await connect(GUEST_ID);
     const acks = await Promise.all([watch(guest, convA), watch(guest, convB), watch(guest, convA), watch(guest, convB)]);
     expect(acks.every((a) => (a as WatchAck).success)).toBe(true);
@@ -308,7 +327,7 @@ describe('watching', () => {
   });
 
   test('unwatch leaves the room', async () => {
-    const conv = await makeConversation();
+    const conv = await talk();
     const guest = await connect(GUEST_ID);
     await watch(guest, conv);
     expect(inRoom(guest, HOST_ID)).toBe(true);
@@ -319,7 +338,7 @@ describe('watching', () => {
 
 describe('privacy', () => {
   test('a user who hides theirs shows nothing and announces nothing', async () => {
-    const conv = await makeConversation();
+    const conv = await talk();
     await repo.setHidden(HOST_ID, true);
     const guest = await connect(GUEST_ID);
     const seen = updates(guest);
@@ -332,7 +351,7 @@ describe('privacy', () => {
   });
 
   test("a user who hides theirs cannot see anyone's (WhatsApp rule)", async () => {
-    const conv = await makeConversation();
+    const conv = await talk();
     await repo.setHidden(GUEST_ID, true);
     await connect(HOST_ID);
     const guest = await connect(GUEST_ID);
@@ -389,7 +408,7 @@ describe('privacy switch (REST)', () => {
   });
 
   test('hiding resets the hider and their watchers; the watcher then sees nothing', async () => {
-    const conv = await makeConversation();
+    const conv = await talk();
     const host = await connect(HOST_ID);
     const guest = await connect(GUEST_ID);
     const hostResets = resets(host);
@@ -401,7 +420,7 @@ describe('privacy switch (REST)', () => {
   });
 
   test("hiding takes the hider out of the rooms they watch, even if their client ignores the reset", async () => {
-    const conv = await makeConversation();
+    const conv = await talk();
     const guest = await connect(GUEST_ID);
     await watch(guest, conv);
     expect(inRoom(guest, HOST_ID)).toBe(true);
@@ -410,7 +429,7 @@ describe('privacy switch (REST)', () => {
   });
 
   test('switching back on reaches watchers who were told nothing', async () => {
-    const conv = await makeConversation();
+    const conv = await talk();
     await repo.setHidden(HOST_ID, true);
     await connect(HOST_ID);
     const guest = await connect(GUEST_ID);
@@ -439,7 +458,7 @@ describe('privacy switch (REST)', () => {
 
 describe('budgets and cost', () => {
   test('watch is limited to 30 a minute per user', async () => {
-    const conv = await makeConversation();
+    const conv = await talk();
     const guest = await connect(GUEST_ID);
     const acks = [];
     for (let i = 0; i < 31; i++) acks.push(await watch(guest, conv));
@@ -452,13 +471,13 @@ describe('budgets and cost', () => {
     for (let i = 0; i < 61; i++) host.emit(SOCKET_EVENTS.PRESENCE_SET as never, { active: i % 2 === 1 } as never);
     // 60 accepted flips end on active (the 60th is i=59 → true); the 61st (false) is dropped
     await sleep(GRACE + 250);
-    const guestConv = await makeConversation();
+    const guestConv = await talk();
     const guest = await connect(GUEST_ID);
     expect(await watch(guest, guestConv)).toMatchObject({ online: true });
   });
 
   test('coming online costs one findAndModify; a watch costs one find', async () => {
-    const conv = await makeConversation();
+    const conv = await talk();
     commands.length = 0;
     await connect(HOST_ID);
     await sleep(100);
@@ -469,5 +488,185 @@ describe('budgets and cost', () => {
     await watch(guest, conv);
     expect(count('find')).toBe(1);
     expect(count('findAndModify')).toBe(0);
+  });
+});
+
+// ---- review fixes (C1, I1, I2/I3/M2, M1, M3, M4) ----
+const resetCount = (s: ClientSocket) => {
+  const box = { n: 0 };
+  s.on(SOCKET_EVENTS.PRESENCE_RESET as never, () => {
+    box.n++;
+  });
+  return box;
+};
+const putShare = (userId: string, sharePresence: boolean) =>
+  fetch(`${url}/api/chat/presence/settings`, {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${token(userId)}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ sharePresence }),
+  });
+const repoOf = () => (presence as unknown as { repo: PresenceRepository }).repo;
+
+describe('only someone the other person wrote to sees them (C1)', () => {
+  test('a person who never wrote in the conversation is not shown, and nothing is followed', async () => {
+    const conv = await makeConversation();
+    await connect(HOST_ID);
+    const guest = await connect(GUEST_ID);
+    expect(await watch(guest, conv)).toEqual({ success: true, userId: HOST_ID, visible: false, pending: true });
+    expect(inRoom(guest, HOST_ID)).toBe(false);
+  });
+
+  test("the watcher's own messages do not unlock the other person's status", async () => {
+    const conv = await makeConversation();
+    await wrote(conv, GUEST_ID);
+    await connect(HOST_ID);
+    const guest = await connect(GUEST_ID);
+    expect(await watch(guest, conv)).toMatchObject({ visible: false, pending: true });
+  });
+
+  test('once the other person writes, watching shows them', async () => {
+    const conv = await makeConversation();
+    await wrote(conv, GUEST_ID);
+    await connect(HOST_ID);
+    const guest = await connect(GUEST_ID);
+    await watch(guest, conv);
+    await wrote(conv, HOST_ID);
+    expect(await watch(guest, conv)).toMatchObject({ visible: true, online: true });
+    expect(inRoom(guest, HOST_ID)).toBe(true);
+  });
+});
+
+describe('the cluster is asked for presence fields only (I1)', () => {
+  test('presence never calls fetchSockets (handshakes and tokens stay on their instance)', async () => {
+    const operatorProto = Object.getPrototypeOf(io.to('x')) as { fetchSockets: () => Promise<unknown> };
+    const spy = jest.spyOn(operatorProto, 'fetchSockets');
+    try {
+      const conv = await talk();
+      const host = await connect(HOST_ID);
+      const guest = await connect(GUEST_ID);
+      await watch(guest, conv);
+      host.disconnect();
+      await sleep(GRACE + 200);
+      expect((await putShare(GUEST_ID, false)).status).toBe(200);
+      await sleep(100);
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test('another instance learns only whether, since when and until when', async () => {
+    await connect(HOST_ID);
+    const handler = io.listeners('presence:query' as never)[0] as (id: string, cb: (v: unknown) => void) => void;
+    expect(typeof handler).toBe('function');
+    const view = (await new Promise<unknown>((r) => handler(HOST_ID, r))) as Record<string, unknown>;
+    expect(view).toMatchObject({ active: true });
+    expect(Object.keys(view).every((k) => ['active', 'since', 'pending', 'leftAt', 'lastActiveAt'].includes(k))).toBe(true);
+    const junk = await new Promise((r) => handler('../x' as string, r));
+    expect(junk).toEqual({ active: false });
+  });
+});
+
+describe('cost under reconnects and glances (I2, I3, M2)', () => {
+  test('a reconnect loop inside the grace writes once', async () => {
+    commands.length = 0;
+    let s = await connect(HOST_ID);
+    for (let i = 0; i < 15; i++) {
+      s.disconnect();
+      s = await connect(HOST_ID);
+    }
+    await sleep(150);
+    expect(count('findAndModify')).toBe(1);
+  });
+
+  test('inside the grace a new watcher already sees Online, and coming back costs nothing', async () => {
+    const conv = await talk();
+    const t0 = Date.now();
+    const host = await connect(HOST_ID);
+    host.disconnect();
+    await sleep(50);
+    const guest = await connect(GUEST_ID);
+    const seen = updates(guest);
+    const snap = (await watch(guest, conv)) as WatchAck;
+    expect(snap).toMatchObject({ visible: true, online: true });
+    expect(Math.abs(Date.parse(snap.at as string) - t0)).toBeLessThan(500);
+    await sleep(100);
+    commands.length = 0;
+    await connect(HOST_ID); // back inside the grace
+    await sleep(GRACE + 200);
+    expect(count('findAndModify')).toBe(0);
+    expect(seen).toEqual([]);
+  });
+
+  test('online announcements are capped at 10 a minute per user', async () => {
+    const conv = await talk();
+    const guest = await connect(GUEST_ID);
+    const seen = updates(guest);
+    await watch(guest, conv);
+    for (let i = 0; i < 11; i++) {
+      const h = await connect(HOST_ID);
+      h.disconnect();
+      await sleep(GRACE + 150);
+    }
+    expect(seen.filter((u) => u.online).length).toBe(10);
+  });
+});
+
+describe('races and failures (M1, M3, M4)', () => {
+  test('hiding while a watch is reading the store leaves the hider in no room', async () => {
+    const conv = await talk();
+    const guest = await connect(GUEST_ID);
+    const repo = repoOf();
+    const realRead = repo.read.bind(repo);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    repo.read = async (ids: string[]) => {
+      const r = await realRead(ids);
+      await gate;
+      return r;
+    };
+    try {
+      const inflight = watch(guest, conv);
+      await sleep(150); // the watch read "shared" and is held
+      expect((await putShare(GUEST_ID, false)).status).toBe(200);
+      await sleep(150);
+      release();
+      await inflight;
+      await sleep(150);
+      expect(inRoom(guest, HOST_ID)).toBe(false);
+    } finally {
+      repo.read = realRead;
+    }
+  });
+
+  test('a store failure at the offline check is retried once', async () => {
+    const conv = await talk();
+    const host = await connect(HOST_ID);
+    const guest = await connect(GUEST_ID);
+    const seen = updates(guest);
+    await watch(guest, conv);
+    const repo = repoOf();
+    const realMark = repo.markSeen.bind(repo);
+    let failures = 1;
+    repo.markSeen = async (id: string, at: Date) => (failures-- > 0 ? null : realMark(id, at));
+    try {
+      const left = Date.now();
+      host.disconnect();
+      await waitUntil(() => seen.some((u) => !u.online), GRACE * 3 + 1500);
+      const off = seen.find((u) => !u.online)!;
+      expect(Math.abs(Date.parse(off.at) - left)).toBeLessThan(200);
+    } finally {
+      repo.markSeen = realMark;
+    }
+  });
+
+  test('saving the same setting again tells no one', async () => {
+    const host = await connect(HOST_ID);
+    const r = resetCount(host);
+    expect((await putShare(HOST_ID, false)).status).toBe(200);
+    await waitUntil(() => r.n === 1, 1000);
+    expect((await putShare(HOST_ID, false)).status).toBe(200);
+    await sleep(300);
+    expect(r.n).toBe(1);
   });
 });

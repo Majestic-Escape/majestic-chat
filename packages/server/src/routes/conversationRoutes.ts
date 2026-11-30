@@ -505,15 +505,19 @@ router.put('/presence/settings', verifyToken, async (req: AuthRequest, res: Resp
     return;
   }
   const { sharePresence } = parsed.data;
-  if (!(await presenceRepo.setHidden(userId, !sharePresence))) {
+  const saved = await presenceRepo.setHidden(userId, !sharePresence);
+  if (!saved) {
     res.status(500).json({ success: false, message: 'Failed to save privacy settings' });
     return;
   }
-  try {
-    // Saved; tell the user's pages and their watchers to look again.
-    await getPresence()?.settingChanged(userId, !sharePresence);
-  } catch (error) {
-    logFailure(logger, error, { userId }, 'Presence reset after a privacy change failed');
+  // Saved. Only a real change tells the user's pages and their watchers to look
+  // again (a repeated save must not ping watchers: it would also say "active now").
+  if (saved.changed) {
+    try {
+      await getPresence()?.settingChanged(userId, !sharePresence);
+    } catch (error) {
+      logFailure(logger, error, { userId }, 'Presence reset after a privacy change failed');
+    }
   }
   res.json({ success: true, data: { sharePresence } });
 });

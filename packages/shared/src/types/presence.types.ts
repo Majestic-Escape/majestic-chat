@@ -30,6 +30,23 @@ export interface PresenceState {
   visible: boolean;
   online?: boolean;
   at?: string | null;
+  // visible:false only because the other person has not written in this
+  // conversation yet (WhatsApp hides you from people you never wrote to);
+  // their first message here is the moment to ask again.
+  pending?: boolean;
+}
+
+/**
+ * What one chat instance tells another about a user (server-side event
+ * `presence:query`): presence fields only, never a socket, handshake or token.
+ * `pending` = the user left this instance less than the offline grace ago.
+ */
+export interface PresenceView {
+  active: boolean;
+  since?: number;
+  pending?: boolean;
+  leftAt?: number;
+  lastActiveAt?: number;
 }
 
 export type PresenceWatchResponse =

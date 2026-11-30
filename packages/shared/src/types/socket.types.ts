@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { Message, MessageContentSchema, MessageTypeSchema, ReplyToInputSchema, OBJECT_ID_RE } from "./chat.types";
-import { PresenceSetInput, PresenceState, PresenceWatchResponse } from "./presence.types";
+import { PresenceSetInput, PresenceState, PresenceView, PresenceWatchResponse } from "./presence.types";
 import { CHAT_CONFIG } from "../constants/config";
 
 // Every client→server payload is validated against one of these before any
@@ -108,6 +108,11 @@ export interface ServerToClientEvents {
 
 export interface InterServerEvents {
   ping: () => void;
+  // Presence between chat instances (serverSideEmit): only PresenceView fields
+  // travel, unlike fetchSockets, which would publish every socket's handshake
+  // (bearer token included) through Redis.
+  "presence:query": (userId: string, cb: (view: PresenceView) => void) => void;
+  "presence:drop": (userId: string) => void;
 }
 
 export interface SocketData {

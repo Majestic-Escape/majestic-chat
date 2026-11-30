@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { MessageModel } from '@majestic/chat-shared';
 import { logger } from '../lib/logger';
 
 /**
@@ -89,16 +90,32 @@ export class PresenceRepository {
     }
   }
 
-  /** The user's switch; false = could not be saved. */
-  async setHidden(userId: string, hidden: boolean): Promise<boolean> {
+  /** The user's switch; `changed` = it differs from before (absent counted as shared); null = not saved. */
+  async setHidden(userId: string, hidden: boolean): Promise<{ changed: boolean } | null> {
     try {
-      await bounded(
-        PresenceModel.updateOne({ _id: userId }, { $set: { hidden } }, { upsert: true }).maxTimeMS(QUERY_MAX_TIME_MS).exec()
+      const before = await bounded(
+        PresenceModel.findOneAndUpdate({ _id: userId }, { $set: { hidden } }, { upsert: true, new: false, projection: { hidden: 1 }, maxTimeMS: QUERY_MAX_TIME_MS })
+          .lean()
+          .exec()
       );
-      return true;
+      return { changed: (before?.hidden === true) !== hidden };
     } catch (error) {
       warn('setHidden', error);
-      return false;
+      return null;
+    }
+  }
+
+  /**
+   * Has `userId` written in this conversation? (Presence is shown only to
+   * someone the person wrote to.) One indexed `exists` on
+   * (conversationId, senderId, …); null = store unavailable.
+   */
+  async hasWritten(conversationId: string, userId: string): Promise<boolean | null> {
+    try {
+      return !!(await bounded(MessageModel.exists({ conversationId, senderId: userId }).maxTimeMS(QUERY_MAX_TIME_MS).exec()));
+    } catch (error) {
+      warn('hasWritten', error);
+      return null;
     }
   }
 }

@@ -26,6 +26,9 @@ export const CHAT_CONFIG = {
   PRESENCE_WATCH_PER_MINUTE: 30,
   PRESENCE_SET_PER_MINUTE: 60,
   PRESENCE_SETTINGS_PER_MINUTE: 10,
+  // Online announcements (a store write + a broadcast) per user: a reconnect
+  // loop or a flapping tab cannot turn into a stream of writes.
+  PRESENCE_ANNOUNCE_PER_MINUTE: 10,
   // A user whose last visible tab went away (closed, reloaded, hidden) still
   // shows "online" this long, so a reload or a quick app switch is not
   // announced as leaving. Their last seen is the moment they left, not this.
