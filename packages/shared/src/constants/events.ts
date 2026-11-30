@@ -6,6 +6,9 @@ export const SOCKET_EVENTS = {
   CONVERSATION_LEAVE: 'conversation:leave',
   TYPING_START: 'typing:start',
   TYPING_STOP: 'typing:stop',
+  PRESENCE_SET: 'presence:set',
+  PRESENCE_WATCH: 'presence:watch',
+  PRESENCE_UNWATCH: 'presence:unwatch',
 
   // Server to Client
   MESSAGE_NEW: 'message:new',
@@ -17,6 +20,8 @@ export const SOCKET_EVENTS = {
   USER_OFFLINE: 'user:offline',
   ERROR: 'error',
   UNREAD_COUNT_UPDATE: 'unread:update',
+  PRESENCE_UPDATE: 'presence:update',
+  PRESENCE_RESET: 'presence:reset',
 } as const;
 
 export type SocketEvent = typeof SOCKET_EVENTS[keyof typeof SOCKET_EVENTS];

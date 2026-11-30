@@ -1,6 +1,9 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { ChatService } from '../services/ChatService';
-import { ChatError, isChatError, OBJECT_ID_RE, PaginationOptionsSchema, CHAT_CONFIG } from '@majestic/chat-shared';
+import { ChatError, isChatError, OBJECT_ID_RE, PaginationOptionsSchema, CHAT_CONFIG, PresenceSettingsInputSchema } from '@majestic/chat-shared';
+import { PresenceRepository } from '../repositories/PresenceRepository';
+import { getPresence } from '../services/PresenceService';
+import { checkRateLimit } from '../events/messageEvents';
 import { logger, logFailure } from '../lib/logger';
 import { cacheGet, cacheSetEx } from '../lib/cache';
 import { verifyWithMainApi } from '../lib/session';
@@ -470,6 +473,53 @@ router.get('/unread-count', verifyToken, async (req: AuthRequest, res: Response)
     }
     res.status(500).json({ success: false, message: 'Failed to fetch unread count' });
   }
+});
+
+// The caller's own "Last seen and online" switch (WhatsApp's privacy setting).
+// Only ever the caller's: the body names no user. Never cached (private).
+const presenceRepo = new PresenceRepository();
+
+// GET /api/chat/presence/settings
+router.get('/presence/settings', verifyToken, async (req: AuthRequest, res: Response): Promise<void> => {
+  res.set('Cache-Control', 'no-store');
+  const userId = req.user!.id;
+  const docs = await presenceRepo.read([userId]);
+  if (!docs) {
+    res.status(500).json({ success: false, message: 'Failed to load privacy settings' });
+    return;
+  }
+  res.json({ success: true, data: { sharePresence: docs.get(userId)?.hidden !== true } });
+});
+
+// PUT /api/chat/presence/settings { sharePresence: boolean }
+router.put('/presence/settings', verifyToken, async (req: AuthRequest, res: Response): Promise<void> => {
+  res.set('Cache-Control', 'no-store');
+  const userId = req.user!.id;
+  if (!checkRateLimit(`presence-settings:${userId}`, CHAT_CONFIG.PRESENCE_SETTINGS_PER_MINUTE).allowed) {
+    res.status(429).json({ success: false, message: 'Too many changes. Try again in a minute.' });
+    return;
+  }
+  const parsed = PresenceSettingsInputSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ success: false, message: 'sharePresence must be true or false' });
+    return;
+  }
+  const { sharePresence } = parsed.data;
+  const saved = await presenceRepo.setHidden(userId, !sharePresence);
+  if (!saved) {
+    res.status(500).json({ success: false, message: 'Failed to save privacy settings' });
+    return;
+  }
+  // Saved. Only a real change tells the user's pages and their watchers to look
+  // again (a repeated save must not ping watchers: it would also say "active now").
+  if (saved.changed) {
+    try {
+      await getPresence()?.settingChanged(userId, !sharePresence);
+    } catch (error) {
+      logFailure(logger, error, { userId }, 'Presence reset after a privacy change failed');
+    }
+  }
+  res.json({ success: true, data: { sharePresence } });
 });
 
 export { router as conversationRoutes };

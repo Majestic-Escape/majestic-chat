@@ -30,7 +30,8 @@ setInterval(() => {
   }
 }, 5 * 60 * 1000).unref();
 
-function checkRateLimit(key: string, maxPerMinute: number): { allowed: boolean; retryAfter?: number } {
+/** Exported for the presence events' own budgets (same per-process window). */
+export function checkRateLimit(key: string, maxPerMinute: number): { allowed: boolean; retryAfter?: number } {
   const now = Date.now();
   const windowMs = 60000; // 1 minute window
 
