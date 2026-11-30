@@ -19,6 +19,8 @@ import { ChatService } from '../services/ChatService';
 import { PresenceService } from '../services/PresenceService';
 import { PresenceRepository } from '../repositories/PresenceRepository';
 import { conversationRoutes } from '../routes/conversationRoutes';
+import { resetMessagingToggle } from '../lib/messagingToggle';
+import { initPresence } from '../services/PresenceService';
 import { startDb, stopDb, clearDb, makeConversation, HOST_ID, GUEST_ID, STRANGER_ID } from './helpers/db';
 
 const GRACE = 300;
@@ -82,7 +84,7 @@ beforeAll(async () => {
   io = createSocketServer(httpServer);
   io.use(socketAuthMiddleware);
   const chatService = new ChatService();
-  presence = new PresenceService(io, chatService, { graceMs: GRACE });
+  presence = initPresence(new PresenceService(io, chatService, { graceMs: GRACE }));
   registerMessageEvents(io, chatService);
   registerTypingEvents(io);
   registerPresenceEvents(io, presence);
@@ -343,6 +345,95 @@ describe('privacy', () => {
     expect(await repo.markSeen(HOST_ID, later)).toEqual({ hidden: false });
     await repo.markSeen(HOST_ID, new Date('2026-11-29T10:00:00.000Z'));
     expect((await stored(HOST_ID))?.lastSeenAt?.toISOString()).toBe(later.toISOString());
+  });
+});
+
+describe('privacy switch (REST)', () => {
+  const rest = (method: string, tok: string | null, body?: unknown) =>
+    fetch(`${url}/api/chat/presence/settings`, {
+      method,
+      headers: { ...(tok ? { Authorization: `Bearer ${tok}` } : {}), 'content-type': 'application/json' },
+      ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }),
+    });
+  const resets = (s: ClientSocket) => {
+    const box = { n: 0 };
+    s.on(SOCKET_EVENTS.PRESENCE_RESET as never, () => {
+      box.n++;
+    });
+    return box;
+  };
+
+  test('reads as shared until switched off; never cached', async () => {
+    const res = await rest('GET', token(GUEST_ID));
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(await res.json()).toEqual({ success: true, data: { sharePresence: true } });
+    expect((await rest('PUT', token(GUEST_ID), { sharePresence: false })).status).toBe(200);
+    expect(await (await rest('GET', token(GUEST_ID))).json()).toEqual({ success: true, data: { sharePresence: false } });
+    expect((await stored(GUEST_ID))?.hidden).toBe(true);
+  });
+
+  test('only a strict boolean body is accepted; no token is 401', async () => {
+    for (const bad of [{}, { sharePresence: 'false' }, { sharePresence: 0 }, { sharePresence: true, userId: STRANGER_ID }, [true]]) {
+      expect((await rest('PUT', token(GUEST_ID), bad)).status).toBe(400);
+    }
+    expect((await rest('GET', null)).status).toBe(401);
+    expect((await rest('PUT', null, { sharePresence: false })).status).toBe(401);
+    expect((await rest('PUT', 'garbage', { sharePresence: false })).status).toBe(401);
+    expect(await stored(GUEST_ID)).toBeNull();
+  });
+
+  test('ten changes a minute per user, then 429', async () => {
+    for (let i = 0; i < 10; i++) expect((await rest('PUT', token(GUEST_ID), { sharePresence: i % 2 === 0 })).status).toBe(200);
+    expect((await rest('PUT', token(GUEST_ID), { sharePresence: true })).status).toBe(429);
+  });
+
+  test('hiding resets the hider and their watchers; the watcher then sees nothing', async () => {
+    const conv = await makeConversation();
+    const host = await connect(HOST_ID);
+    const guest = await connect(GUEST_ID);
+    const hostResets = resets(host);
+    const guestResets = resets(guest);
+    expect(await watch(guest, conv)).toMatchObject({ visible: true, online: true });
+    expect((await rest('PUT', token(HOST_ID), { sharePresence: false })).status).toBe(200);
+    await waitUntil(() => hostResets.n === 1 && guestResets.n === 1, 1000);
+    expect(await watch(guest, conv)).toEqual({ success: true, userId: HOST_ID, visible: false });
+  });
+
+  test("hiding takes the hider out of the rooms they watch, even if their client ignores the reset", async () => {
+    const conv = await makeConversation();
+    const guest = await connect(GUEST_ID);
+    await watch(guest, conv);
+    expect(inRoom(guest, HOST_ID)).toBe(true);
+    expect((await rest('PUT', token(GUEST_ID), { sharePresence: false })).status).toBe(200);
+    await waitUntil(() => !inRoom(guest, HOST_ID), 1000);
+  });
+
+  test('switching back on reaches watchers who were told nothing', async () => {
+    const conv = await makeConversation();
+    await repo.setHidden(HOST_ID, true);
+    await connect(HOST_ID);
+    const guest = await connect(GUEST_ID);
+    const guestResets = resets(guest);
+    expect(await watch(guest, conv)).toMatchObject({ visible: false });
+    expect((await rest('PUT', token(HOST_ID), { sharePresence: true })).status).toBe(200);
+    await waitUntil(() => guestResets.n === 1, 1000);
+    expect(await watch(guest, conv)).toMatchObject({ visible: true, online: true });
+  });
+
+  test('answers 503 like every chat route while an admin has messaging off', async () => {
+    const settings = mongoose.connection.useDb(process.env.MAIN_DB_NAME || 'master-db', { useCache: true }).collection('settings');
+    await settings.updateOne({ _id: 'messaging' } as never, { $set: { enabled: false } }, { upsert: true });
+    resetMessagingToggle();
+    try {
+      const res = await rest('PUT', token(GUEST_ID), { sharePresence: false });
+      expect(res.status).toBe(503);
+      expect(((await res.json()) as { code?: string }).code).toBe(ErrorCode.MESSAGING_DISABLED);
+      expect(await stored(GUEST_ID)).toBeNull();
+    } finally {
+      await settings.deleteOne({ _id: 'messaging' } as never);
+      resetMessagingToggle();
+    }
   });
 });
 

@@ -34,6 +34,9 @@ packages/
 | `middleware/socketAuth.ts` | JWT verification on socket handshake (must accept tokens from `server.me`) |
 | `events/messageEvents.ts` | `send_message`, `mark_read`, `join_conversation` etc. |
 | `events/typingEvents.ts` | `typing_start` / `typing_stop` broadcast |
+| `events/presenceEvents.ts` | `presence:set` / `presence:watch` / `presence:unwatch` (online / last seen) |
+| `services/PresenceService.ts` | Who is online, the offline grace, watching, privacy resets (see "Presence") |
+| `repositories/PresenceRepository.ts` | `presences` collection: `lastSeenAt` (`$max`) + the `hidden` switch |
 | `services/ChatService.ts` | Conversation + message CRUD, used by routes and events |
 | `services/ModerationService.ts` | Content filtering hooks |
 | `services/UnreadCountService.ts` | Aggregates unread counts per role (host/guest) |
@@ -143,6 +146,21 @@ An admin can switch guest↔host messaging off (admin.site → Settings → "Gue
 - **Propagation**: ≤ ~5 s while any socket is connected (the sweep refreshes the shared cache), ≤ ~10 s on an otherwise idle instance; switching back ON lands within ~3 s (while OFF the cache is 3 s, one tiny read per 3 s per instance at most).
 - Guarded by `messaging-switch.test.ts` (REST × token/garbage/none, handshake, live socket, idle sweep, fail-open, single-flight, wiring) and `tests/pw-final` evidence `messaging-switch/`.
 
+### Presence: online / last seen (read before touching connections, rooms or `user:<id>`)
+
+WhatsApp's header line: the other participant is "Online", or "Last seen today at 4:32 pm", and each user can hide theirs (then they see no one's).
+
+- **Online = a visible page, opt-in.** A socket counts only with a strict `handshake.auth.active === true`, then `presence:set { active }` on every visibility change (the site sends both from `lib/socket.js`). A client that never says so (old site bundles, the mobile app) is never shown online. A visible but idle tab still counts (no idle detection).
+- **Transitions** (`services/PresenceService.ts`), per user and per instance, on "has an active socket here": false→true announces online at once and stores it as seen now; true→false remembers the moment and, after `CHAT_CONFIG.PRESENCE_OFFLINE_GRACE_MS` (10 s), asks the whole cluster (`io.in('user:<id>').fetchSockets()`, this instance only if that fails); if no instance has an active socket it stores and announces "last seen <the moment they left>". A change in between (reload, tab shown again) bumps a generation and the pending check is dropped, so a reload is never announced as leaving. State is dropped once a user is offline.
+- **Store**: `presences` in this service's DB, `{ _id: userId, lastSeenAt, hidden }`. `lastSeenAt` only moves forward (`$max`). Every call is bounded (maxTimeMS 2 s, 2.5 s deadline) and never throws (`null`/`false`, one warn per 5 min). **The write that stamps a transition returns `hidden`; a hidden user or an unreadable store is never announced** (privacy first). Hidden users' last seen is still kept, never sent.
+- **Watching** (`presence:watch { conversationId }`, ack): the participant check is `chatService.getConversation` (same no-oracle answer as join); the watched user is the other participant, derived on the server (a client never names a user). One watch per socket, serialised; a new watch replaces the old. WhatsApp's rule: a watcher who hides theirs gets `{ visible:false }` and joins no room; a hidden target answers `{ visible:false }` but the watcher stays in `presence:<target>` so switching back on reaches them. Otherwise the ack is `{ visible:true, online, at }` (online since the earliest visible tab; else the latest of stored last seen, a connected hidden tab's `lastActiveAt`, or this instance's pending leave).
+- **Wire**: `presence:update { userId, visible:true, online, at(ISO) }` only to `presence:<userId>`; `presence:reset` to `user:<id>` and `presence:<id>` when `<id>` flips the switch (clients watch again). Clients apply a report only if its `at` is not older than what they show, and ignore updates after a `visible:false` ack until a visible one.
+- **Privacy switch (REST)**: `GET /api/chat/presence/settings` → `{ sharePresence }`; `PUT { sharePresence: boolean }` (strict body, 10/min/user, `Cache-Control: no-store`). On the same router, so the admin Messaging gate and `verifyToken` apply. Hiding also takes the hider's sockets out of the rooms they watch, so a client that ignores the reset gets nothing more.
+- **Budgets** (per user, per process): 30 watches/min, 60 `presence:set`/min, plus the shared light budget for `presence:unwatch`.
+- **Cost**: coming online = 1 `findAndModify` + 1 Redis PUBLISH; going offline = +1 `PUBSUB NUMSUB` (the cluster check); a watch = 1 `find` + 1 NUMSUB (+ the existing `conv:` read); a privacy change = 1 update + 1 PUBLISH (+1 NUMSUB when hiding). A visibility flip that does not change the user's state costs nothing; nothing runs per message or keystroke; no heartbeats.
+- **Known limits**: a deploy or crash drops pending offline checks (timers die with the process); users who leave during that window keep the last seen of when they came online. A phone that loses the network without hiding the page stays online until Socket.IO's ping timeout (up to ~85 s).
+- Guarded by `presence.test.ts` (opt-in, grace, reload, hidden tab, multi-tab, generation race, oracle parity, junk payloads, switching, serialisation, privacy both ways + REST, budgets, Mongo cost) and `tests/pw-final/presence/` (two instances, real browsers).
+
 ### Adding a new socket event
 1. Define the event name + payload schema in `packages/shared/src/types.ts` (or a typed sub-module)
 2. Add a handler in `packages/server/src/events/<file>.ts` and register it from `index.ts`
@@ -202,5 +220,6 @@ Two caveats that are easy to get wrong:
 - `user.website/src/contexts/UnreadCountContext.jsx`
 - `user.website/src/app/(landing)/messages/Messaging.jsx` — guest UI
 - `user.website/src/app/host/inbox/page.jsx` — host UI
+- `user.website/src/lib/chat/presence.js`, `src/components/chat/PresenceSubtitle.jsx`, `src/components/privacy-settings.jsx` — presence line and the privacy switch
 
 Any breaking change to event names, payload shapes, or REST response shapes requires coordinated updates in the above files. Ship the shared types first, server second, consumers last.
