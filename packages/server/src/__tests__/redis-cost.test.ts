@@ -12,7 +12,7 @@ import { io as ioc, Socket as ClientSocket } from 'socket.io-client';
 import { CHAT_CONFIG, SOCKET_EVENTS } from '@majestic/chat-shared';
 import { createSocketServer, TypedServer } from '../socket/server';
 import { socketAuthMiddleware } from '../middleware/socketAuth';
-import { registerMessageEvents } from '../events/messageEvents';
+import { registerMessageEvents, __rateLimitMap } from '../events/messageEvents';
 import { registerTypingEvents } from '../events/typingEvents';
 import { registerPresenceEvents } from '../events/presenceEvents';
 import { ChatService } from '../services/ChatService';
@@ -33,6 +33,7 @@ const clients: ClientSocket[] = [];
 const GRACE_MS = 200;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const tick = () => new Promise((r) => setImmediate(r));
 function connect(userId: string, auth: Record<string, unknown> = {}): Promise<ClientSocket> {
   return new Promise((resolve, reject) => {
     const s = ioc(url, { auth: { token: jwt.sign({ userId, firstName: 'U' }, 'test-jwt-secret'), ...auth }, transports: ['websocket'], reconnection: false, forceNew: true });
@@ -62,7 +63,8 @@ async function cost(name: string, op: () => Promise<void>): Promise<Cost> {
   await op();
   await sleep(300);
   const c = { total: redis.log.length, byCommand: redis.counts(), log: [...redis.log] };
-  console.log(`[redis-cost] ${name}: ${c.total} commands ${JSON.stringify(c.byCommand)}\n  ${c.log.join('\n  ')}`);
+  const detail = c.total <= 20 ? `\n  ${c.log.join('\n  ')}` : '';
+  console.log(`[redis-cost] ${name}: ${c.total} commands ${JSON.stringify(c.byCommand)}${detail}`);
   return c;
 }
 
@@ -146,5 +148,57 @@ describe('Redis commands per operation (one instance)', () => {
     expect(next.byCommand).toEqual(SEND);
     // one DEL (conversation + the reader's lists), the reader's unread total, two broadcasts
     expect(receipt.byCommand).toEqual({ DEL: 1, SETEX: 1, PUBLISH: 2 });
+  });
+
+  it('60 s of typing spam at the light-event limit (300/min) publishes at most one start and one stop per 3 s', async () => {
+    const convA = await makeConversation();
+    const convB = await makeConversation({ propertyId: 'prop-2' });
+    const host = await connect(HOST_ID);
+    const guest = await connect(GUEST_ID);
+    for (const conv of [convA, convB]) {
+      await join(host, conv);
+      await join(guest, conv);
+    }
+    const seen: unknown[] = [];
+    guest.on(SOCKET_EVENTS.TYPING_UPDATE, (u) => seen.push(u));
+    // counts typing events as the server finishes them (listeners run in registration order)
+    let handled = 0;
+    const serverSide = io.sockets.sockets.get(host.id as string)!;
+    serverSide.on(SOCKET_EVENTS.TYPING_START, () => handled++);
+    serverSide.on(SOCKET_EVENTS.TYPING_STOP, () => handled++);
+
+    // 60 s on a fake clock, one event every 200 ms, starting a fresh light-event window (a client
+    // quiet for a minute). The clock stays within a minute of the real one: further ahead and
+    // socket.io-client would take its heartbeat for expired and drop the connection.
+    const spam = async (name: string, conversationId: string, eventFor: (i: number) => string): Promise<Cost> => {
+      __rateLimitMap.delete(`light:${HOST_ID}`);
+      const t0 = Date.now();
+      let fakeNow = t0;
+      const clock = jest.spyOn(Date, 'now').mockImplementation(() => fakeNow);
+      try {
+        return await cost(name, async () => {
+          for (let i = 0; i < CHAT_CONFIG.LIGHT_EVENTS_PER_MINUTE; i++) {
+            fakeNow = t0 + i * (60_000 / CHAT_CONFIG.LIGHT_EVENTS_PER_MINUTE);
+            const target = handled + 1;
+            host.emit(eventFor(i), { conversationId });
+            while (handled < target) await tick();
+          }
+        });
+      } finally {
+        clock.mockRestore();
+      }
+    };
+    const alternating = await spam('typing spam, start/stop alternating, 60 s at 300/min', convA, (i) =>
+      i % 2 ? SOCKET_EVENTS.TYPING_STOP : SOCKET_EVENTS.TYPING_START
+    );
+    seen.length = 0;
+    const startsOnly = await spam('typing spam, typing:start only, 60 s at 300/min', convB, () => SOCKET_EVENTS.TYPING_START);
+
+    expect(Object.keys(alternating.byCommand)).toEqual(['PUBLISH']);
+    expect(alternating.byCommand.PUBLISH).toBeLessThanOrEqual(2 * (60_000 / 3000));
+    expect(Object.keys(startsOnly.byCommand)).toEqual(['PUBLISH']);
+    expect(startsOnly.byCommand.PUBLISH).toBeLessThanOrEqual(60_000 / 3000);
+    // what is published is exactly what the other participant receives
+    expect(seen.length).toBe(startsOnly.byCommand.PUBLISH);
   });
 });
