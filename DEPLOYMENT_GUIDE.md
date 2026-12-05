@@ -20,9 +20,13 @@ Server setup, the release script, rollback and auto-deploy are documented in the
 
 ## How a change goes live
 
-Every commit pushed to `master` is built (`npm ci && npm run build:shared && npm run build:server`) and released automatically within a few minutes by `me-autodeploy`, a timer on me-a. A release goes live only if `/health` answers; otherwise the previous release stays. The owner gets an email for every deploy.
+Every commit pushed to `production` is built (`npm ci && npm run build:shared && npm run build:server`) and released automatically within a few minutes by `me-autodeploy`, a timer on me-a. A release goes live only if `/health` answers; otherwise the previous release stays. The owner gets an email for every deploy. The same timer deploys `development` (the default branch) to dev and `staging` to staging.
 
-To undo a change, revert it on `master`. The revert deploys like any other commit. The ops README explains how to switch back to an older release by hand.
+To ship a change, branch from `development` and open a PR into it. Once merged, it is on dev within minutes. When it works on dev, open a PR from `development` to `staging` and check it on staging. Then open a PR from `staging` to `production`. Never push to `production` directly.
+
+To undo a change, revert it on `production`. The revert deploys like any other commit. The ops README explains how to switch back to an older release by hand.
+
+Dev: https://majestic-escape-dev.duckdns.org. Staging: https://majestic-escape-staging.duckdns.org. For the other apps put `admin.`, `api.`, `chat.` or `support.` in front, for example https://chat.majestic-escape-dev.duckdns.org for this chat server. The site and admin there ask for a login. The test accounts `guest@`, `host@` and `admin@majestic-escape-dev.test` (staging: `@majestic-escape-staging.test`) sign in with that environment's test code. The code works only for `.test` addresses and never on live. Ask the owner for the login and the code. No real email is sent, Razorpay is in test mode, KYC is simulated, photos go to separate test buckets, and each environment has its own database (a copy of live's listings with people's details removed). Details: the ops README, sections "Auto-deploy" and "Dev and staging environments".
 
 Check after a deploy:
 
@@ -37,12 +41,13 @@ Settings and secrets live on the servers in `/etc/majestic/chat.env`, not in thi
 
 > **⚠️ Data isolation: read before pasting any URI**
 >
-> The chat server uses **the database-name segment of `MONGODB_URI` to separate environments**. Each deployment must use a different DB name, or dev/staging will read and write production conversations.
+> The chat server uses **the cluster and database name in `MONGODB_URI` to separate environments**. Live, dev and staging each have their own Atlas cluster. Never give another deployment live's URI, or it will read and write production conversations.
 >
 > | Deployment | Domain | Database name |
 > |---|---|---|
-> | Production | `majesticescape.in` | `majestic-chat` |
-> | Staging / Dev (not running now) | `user.me.coderelix.in` | `majestic-chat-dev` |
+> | Production | `chat.majesticescape.in` | `majestic-chat` |
+> | Staging | `chat.majestic-escape-staging.duckdns.org` | `majestic-chat`, on staging's own cluster |
+> | Dev | `chat.majestic-escape-dev.duckdns.org` | `majestic-chat`, on dev's own cluster |
 > | Local development | `localhost` | `majestic-chat-localdev` |
 >
 > Atlas creates the database lazily on first write, so no manual setup is needed.

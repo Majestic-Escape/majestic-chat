@@ -6,7 +6,7 @@ Guidance for Claude Code when working in this repository.
 
 Real-time chat backend (and a thin client SDK) powering the in-app messaging between guests and hosts on the Majestic Escape platform. It is consumed by:
 
-- `user.website` (Next.js app at `majesticescape.in` and `user.me.coderelix.in`) — guest `/messages` and host `/host/inbox` pages
+- `user.website` (Next.js app at `majesticescape.in`; dev and staging at `majestic-escape-dev.duckdns.org` and `majestic-escape-staging.duckdns.org`): guest `/messages` and host `/host/inbox` pages
 - `majestic-escape-rag-ai-chat-widget` — uses the same socket infrastructure for the AI support `/support` namespace
 
 This is not a standalone product — every change here ripples into the consumers above.
@@ -66,7 +66,7 @@ Required:
 - `JWT_SECRET` — must equal `server.me`'s secret so user tokens validate.
 - `MONGODB_URI` — Atlas connection string. **Cluster + DB-name encode the env**:
   - Prod   (Oracle, `majesticescape.in`):      `…@majesticescapewebsite.nvgz1dl.mongodb.net/majestic-chat?…`
-  - Dev    (staging, not running now):        `…@majestic-escape.nk49u.mongodb.net/majestic-chat-dev?…`
+  - Dev, staging (`chat.majestic-escape-dev.duckdns.org`, `chat.majestic-escape-staging.duckdns.org`): DB `majestic-chat`, each on its own Atlas cluster
   - Local                                    : `…@majestic-escape.nk49u.mongodb.net/majestic-chat-localdev?…`
   - **Prod was migrated from `nk49u` → `nvgz1dl` on 2026-05-22** to put prod chat on the real prod cluster (same one as server.me prod), giving cluster-level isolation from dev/local — not just DB-name separation. Before the move, `nk49u/majestic-chat` had accumulated months of dev-era test conversations (pre-`-dev`/`-localdev` split) that surfaced on prod `/messages`; those were purged and the 6 real-property conversations were copied across as part of the migration.
 
@@ -84,9 +84,10 @@ Optional:
 Production lives on a **different Atlas cluster** from dev/local:
 
 - **Prod chat**: `nvgz1dl` cluster (`majesticescapewebsite.nvgz1dl.mongodb.net`), DB `majestic-chat`. Same cluster as `server.me` prod (`master-db` lives there too — separate DB). Credentials: `majesticescapein_db_user`.
-- **Dev + local chat**: `nk49u` cluster (`majestic-escape.nk49u.mongodb.net`), DBs `majestic-chat-dev` and `majestic-chat-localdev`. Same cluster as `server.me` preview (`master-db` lives there too — separate DB). Credentials: `admin`.
+- **Dev and staging chat** (`chat.majestic-escape-dev.duckdns.org`, `chat.majestic-escape-staging.duckdns.org`): each on its own free Atlas cluster (projects "Majestic Escape Development" and "Majestic Escape Staging"), DB `majestic-chat`. Neither shares a cluster with live.
+- **Local chat**: `nk49u` cluster (`majestic-escape.nk49u.mongodb.net`), DB `majestic-chat-localdev`. Same cluster as `server.me` preview (`master-db` lives there too, as a separate DB). Credentials: `admin`.
 
-Different clusters mean different credentials AND different hostnames — a DB-name typo can no longer cross prod and dev. Inside `nk49u` the DB-name still separates dev from local (and the historical un-suffixed `majestic-chat` DB still exists there as a fallback backup of the pre-migration prod data; do not write to it). Do not "fix" a misbehaving local server by pasting in the prod URI — you'll write to real customer threads.
+Different clusters mean different credentials AND different hostnames, so a DB-name typo can no longer cross prod and dev. Inside `nk49u` only local chat is in use (and the historical un-suffixed `majestic-chat` DB still exists there as a fallback backup of the pre-migration prod data; do not write to it). Do not "fix" a misbehaving local server by pasting in the prod URI: you'll write to real customer threads.
 
 If you see suspicious "production-looking" data in dev (or vice-versa), check **which cluster** the URI points at first, then the DB segment.
 
@@ -206,7 +207,7 @@ Two caveats that are easy to get wrong:
 - `npm test` at the workspace root runs the server's Jest suite (`packages/server/src/__tests__`, ts-jest + `mongodb-memory-server` replica set + real `socket.io-client`; no Redis). First run downloads a mongod binary (~65 MB) into `node_modules/.cache`. Build `shared` first (`npm run build:shared`) — the server imports it from `dist`. `messaging.audit.test.ts` covers the hardened contract (payload validation, oracle parity, typing gate, read bounds, pagination, session freshness against a stub main API, the Redis breaker, graceful shutdown); the `reply.*` suites cover send semantics; `redis-cost.test.ts` counts the Redis commands of a send, a read receipt, a presence transition and 60 s of typing spam against an in-process fake Redis (`helpers/fakeRedis.ts`, the Redis adapter included) and `typing.throttle.test.ts` pins the typing throttle. Jest must exit on its own — close every Redis client (`closeRedisClients()`) and socket a test opens.
 - Real-stack harnesses (not in this repo): `D:/majestic-escape/tests/pw-final/chat-cluster.mjs` (two instances behind the Redis adapter: rooms/isolation, ordering, rate limits, Redis outage, instance restart, load) and the Playwright bodies `chat-system` / `chat-restart` / `chat-reply` / `chat-network` for the site; evidence under `tests/pw-final/evidence/`.
 - `npm run lint` is declared per package but ESLint is not installed yet.
-- Production: Oracle servers (no longer Railway). Live on me-a; me-b keeps a built standby copy that starts only if me-a's chat fails. Every commit on `master` is deployed automatically within a few minutes by `me-autodeploy` (`majestic-escape-ops`, `oracle/deploy/autodeploy.sh`), which emails the owner per deploy.
+- Production: Oracle servers (no longer Railway). Live on me-a; me-b keeps a built standby copy that starts only if me-a's chat fails. Every commit on `production` is deployed automatically within a few minutes by `me-autodeploy` (`majestic-escape-ops`, `oracle/deploy/autodeploy.sh`), which emails the owner per deploy.
 - Env vars live in `/etc/majestic/chat.env` on each server; after changing them, `sudo systemctl restart me-chat` on me-a.
 
 ## Things to avoid
