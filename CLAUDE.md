@@ -66,7 +66,7 @@ Required:
 - `JWT_SECRET` — must equal `server.me`'s secret so user tokens validate.
 - `MONGODB_URI` — Atlas connection string. **Cluster + DB-name encode the env**:
   - Prod   (Oracle, `majesticescape.in`):      `…@majesticescapewebsite.nvgz1dl.mongodb.net/majestic-chat?…`
-  - Dev    (staging, not running now):        `…@majestic-escape.nk49u.mongodb.net/majestic-chat-dev?…`
+  - Dev, staging (`chat.majestic-escape-dev.duckdns.org`, `chat.majestic-escape-staging.duckdns.org`): DB `majestic-chat`, each on its own Atlas cluster
   - Local                                    : `…@majestic-escape.nk49u.mongodb.net/majestic-chat-localdev?…`
   - **Prod was migrated from `nk49u` → `nvgz1dl` on 2026-05-22** to put prod chat on the real prod cluster (same one as server.me prod), giving cluster-level isolation from dev/local — not just DB-name separation. Before the move, `nk49u/majestic-chat` had accumulated months of dev-era test conversations (pre-`-dev`/`-localdev` split) that surfaced on prod `/messages`; those were purged and the 6 real-property conversations were copied across as part of the migration.
 
@@ -84,9 +84,10 @@ Optional:
 Production lives on a **different Atlas cluster** from dev/local:
 
 - **Prod chat**: `nvgz1dl` cluster (`majesticescapewebsite.nvgz1dl.mongodb.net`), DB `majestic-chat`. Same cluster as `server.me` prod (`master-db` lives there too — separate DB). Credentials: `majesticescapein_db_user`.
-- **Dev + local chat**: `nk49u` cluster (`majestic-escape.nk49u.mongodb.net`), DBs `majestic-chat-dev` and `majestic-chat-localdev`. Same cluster as `server.me` preview (`master-db` lives there too — separate DB). Credentials: `admin`.
+- **Dev and staging chat** (`chat.majestic-escape-dev.duckdns.org`, `chat.majestic-escape-staging.duckdns.org`): each on its own free Atlas cluster (projects "Majestic Escape Development" and "Majestic Escape Staging"), DB `majestic-chat`. Neither shares a cluster with live.
+- **Local chat**: `nk49u` cluster (`majestic-escape.nk49u.mongodb.net`), DB `majestic-chat-localdev`. Same cluster as `server.me` preview (`master-db` lives there too, as a separate DB). Credentials: `admin`.
 
-Different clusters mean different credentials AND different hostnames — a DB-name typo can no longer cross prod and dev. Inside `nk49u` the DB-name still separates dev from local (and the historical un-suffixed `majestic-chat` DB still exists there as a fallback backup of the pre-migration prod data; do not write to it). Do not "fix" a misbehaving local server by pasting in the prod URI — you'll write to real customer threads.
+Different clusters mean different credentials AND different hostnames, so a DB-name typo can no longer cross prod and dev. Inside `nk49u` only local chat is in use (and the historical un-suffixed `majestic-chat` DB still exists there as a fallback backup of the pre-migration prod data; do not write to it). Do not "fix" a misbehaving local server by pasting in the prod URI: you'll write to real customer threads.
 
 If you see suspicious "production-looking" data in dev (or vice-versa), check **which cluster** the URI points at first, then the DB segment.
 

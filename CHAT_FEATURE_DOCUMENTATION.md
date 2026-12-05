@@ -980,7 +980,7 @@ db.conversations.countDocuments()
 ### Emergency Commands
 
 ```bash
-# Roll back: revert the bad commit on master (it deploys itself),
+# Roll back: revert the bad commit on production (it deploys itself),
 # or switch to an older release by hand (ops repo, oracle/README.md)
 
 # Clear Redis cache (if needed)

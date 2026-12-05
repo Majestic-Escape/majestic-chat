@@ -25,9 +25,9 @@ Production runs on our two Oracle servers (me-a live, me-b standby) at `chat.maj
 In production these live in `/etc/majestic/chat.env` on the servers.
 
 ```env
-# Required — DB-name segment encodes environment:
-#   majestic-chat          → production
-#   majestic-chat-dev      → staging (user.me.coderelix.in)
+# Required. Cluster + DB name encode the environment:
+#   majestic-chat          → production (live's cluster)
+#   majestic-chat          → dev and staging, each on its own Atlas cluster
 #   majestic-chat-localdev → local development
 MONGODB_URI=mongodb+srv://user:pass@cluster.mongodb.net/majestic-chat
 REDIS_URL=redis://default:password@host:port
@@ -43,7 +43,10 @@ AUTH_SERVICE_URL=https://api.majesticescape.in/auth/verify
 ### 2. Deploy
 
 ```bash
-git push origin master   # through a PR; me-autodeploy releases it within a few minutes
+# Never push to production directly. Each step is a PR; me-autodeploy deploys every merge within minutes.
+gh pr create --base development                  # your branch into development (dev)
+gh pr create --base staging --head development   # when it works on dev
+gh pr create --base production --head staging    # when it works on staging (live)
 ```
 
 ---

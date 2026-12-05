@@ -47,10 +47,10 @@ PORT=3002
 CORS_ORIGIN=https://www.majesticescape.in
 ```
 
-> **Database name encodes environment.** The DB segment of `MONGODB_URI` is the only thing isolating prod chat from staging from local — pick the right one:
+> **Cluster and database name encode the environment.** The cluster and DB segment of `MONGODB_URI` keep live chat apart from dev, staging and local. Pick the right one:
 >
-> - `majestic-chat` → production only
-> - `majestic-chat-dev` → staging (`user.me.coderelix.in`)
+> - `majestic-chat` on live's cluster → production only
+> - `majestic-chat` on its own Atlas cluster → dev (`chat.majestic-escape-dev.duckdns.org`) and staging (`chat.majestic-escape-staging.duckdns.org`), one cluster each
 > - `majestic-chat-localdev` → local development
 >
 > See `DEPLOYMENT_GUIDE.md` for the full rationale and per-deployment values.

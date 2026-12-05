@@ -41,12 +41,13 @@ Settings and secrets live on the servers in `/etc/majestic/chat.env`, not in thi
 
 > **⚠️ Data isolation: read before pasting any URI**
 >
-> The chat server uses **the database-name segment of `MONGODB_URI` to separate environments**. Each deployment must use a different DB name, or dev/staging will read and write production conversations.
+> The chat server uses **the cluster and database name in `MONGODB_URI` to separate environments**. Live, dev and staging each have their own Atlas cluster. Never give another deployment live's URI, or it will read and write production conversations.
 >
 > | Deployment | Domain | Database name |
 > |---|---|---|
-> | Production | `majesticescape.in` | `majestic-chat` |
-> | Staging / Dev (not running now) | `user.me.coderelix.in` | `majestic-chat-dev` |
+> | Production | `chat.majesticescape.in` | `majestic-chat` |
+> | Staging | `chat.majestic-escape-staging.duckdns.org` | `majestic-chat`, on staging's own cluster |
+> | Dev | `chat.majestic-escape-dev.duckdns.org` | `majestic-chat`, on dev's own cluster |
 > | Local development | `localhost` | `majestic-chat-localdev` |
 >
 > Atlas creates the database lazily on first write, so no manual setup is needed.
