@@ -47,17 +47,19 @@ PORT=3002
 CORS_ORIGIN=https://www.majesticescape.in
 ```
 
-> **Database name encodes environment.** The DB segment of `MONGODB_URI` is the only thing isolating prod chat from staging from local — pick the right one:
+> **Cluster and database name encode the environment.** The cluster and DB segment of `MONGODB_URI` keep live chat apart from dev, staging and local. Pick the right one:
 >
-> - `majestic-chat` → production only
-> - `majestic-chat-dev` → staging (`user.me.coderelix.in`)
+> - `majestic-chat` on live's cluster → production only
+> - `majestic-chat` on its own Atlas cluster → dev (`chat.majestic-escape-dev.duckdns.org`) and staging (`chat.majestic-escape-staging.duckdns.org`), one cluster each
 > - `majestic-chat-localdev` → local development
 >
 > See `DEPLOYMENT_GUIDE.md` for the full rationale and per-deployment values.
 
 ## Deploy
 
-Production runs on two Oracle Cloud servers in Mumbai (me-a and me-b) behind a free Oracle network load balancer, with Caddy handling HTTPS. The chat server runs as a systemd service: live on me-a, with a standby on me-b. Every commit pushed to `master` is built and released automatically within a few minutes by `me-autodeploy`. Settings and secrets live on the servers in `/etc/majestic/chat.env`, not in this repo.
+Production runs on two Oracle Cloud servers in Mumbai (me-a and me-b) behind a free Oracle network load balancer, with Caddy handling HTTPS. The chat server runs as a systemd service: live on me-a, with a standby on me-b. Every commit pushed to `production` is built and released automatically within a few minutes by `me-autodeploy`. Settings and secrets live on the servers in `/etc/majestic/chat.env`, not in this repo.
+
+Changes reach `production` through PRs: first into `development` (the default branch, deployed to dev at https://chat.majestic-escape-dev.duckdns.org), then `staging` (deployed to https://chat.majestic-escape-staging.duckdns.org), then `production`. Never push to `production` directly.
 
 See `DEPLOYMENT_GUIDE.md`, and the private ops repo [majestic-escape-ops, `oracle/`](https://github.com/Majestic-Escape/majestic-escape-ops/tree/main/oracle) for server setup, rollback and auto-deploy.
 
