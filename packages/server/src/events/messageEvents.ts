@@ -149,7 +149,8 @@ export function registerMessageEvents(io: TypedServer, chatService: ChatService)
         // join the room instead of waiting for a reload.
         for (const recipient of recipientInfo) {
           try {
-            const totalUnread = await unreadCountService.getTotalUnread(
+            // A new message already recomputed it; an idempotent re-send reads it.
+            const totalUnread = recipient.totalUnread ?? await unreadCountService.getTotalUnread(
               recipient.userId,
               recipient.role as 'host' | 'guest'
             );
