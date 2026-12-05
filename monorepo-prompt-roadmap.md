@@ -5,6 +5,8 @@
 > **Architecture:** Separate repo with 3 packages (server, shared, client)
 > **Integration:** Plugs into existing user.website and server.me repos
 > **Deployment:** Socket.io on Railway, Client SDK as npm package
+>
+> **Historical.** This is the original build plan. The Railway hosting it describes is no longer used: since 2026-12-05 the chat server runs on our Oracle servers (see `DEPLOYMENT_GUIDE.md`).
 
 ---
 

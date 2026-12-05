@@ -10,23 +10,19 @@
 majestic-chat/                    # NEW REPO
 ├── packages/
 │   ├── shared/                   # Types, schemas, moderation (internal)
-│   ├── server/                   # Socket.io server → Deploy to Railway
+│   ├── server/                   # Socket.io server → runs on the Oracle servers
 │   └── client/                   # React SDK → Install in user.website
 ```
 
 ---
 
-## 🔧 Server Setup (Railway)
+## 🔧 Server Setup
 
-### 1. Create Railway Project
+Production runs on our two Oracle servers (me-a live, me-b standby) at `chat.majesticescape.in`, behind Caddy. Every commit on `master` is deployed automatically by `me-autodeploy`. Details: `DEPLOYMENT_GUIDE.md`.
 
-```bash
-# Railway CLI or dashboard
-railway init
-railway link
-```
+### 1. Environment Variables
 
-### 2. Set Environment Variables
+In production these live in `/etc/majestic/chat.env` on the servers.
 
 ```env
 # Required — DB-name segment encodes environment:
@@ -44,16 +40,10 @@ NODE_ENV=production
 AUTH_SERVICE_URL=https://api.majesticescape.in/auth/verify
 ```
 
-### 3. Configure Domain
-
-- Add custom domain: `chat.majesticescape.in`
-- Point DNS CNAME to Railway
-
-### 4. Deploy
+### 2. Deploy
 
 ```bash
-railway up
-# Or push to GitHub (auto-deploys)
+git push origin master   # through a PR; me-autodeploy releases it within a few minutes
 ```
 
 ---
@@ -281,14 +271,13 @@ Actions:
 
 - **Repo:** github.com/Majestic-Escape/majestic-chat
 - **Issues:** Create GitHub issue with logs
-- **Logs:** Railway dashboard → Logs tab
+- **Logs:** `journalctl -u me-chat` on the server running the chat (me-a, or me-b after a failover)
 
 ---
 
 ## ✅ Go-Live Checklist
 
-- [ ] Railway deployment successful
-- [ ] Custom domain configured (chat.majesticescape.in)
+- [ ] Deploy email received and `https://chat.majesticescape.in/health` answers
 - [ ] SSL certificate active
 - [ ] MongoDB connection working
 - [ ] Redis connection working
