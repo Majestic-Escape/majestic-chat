@@ -11,7 +11,7 @@ Complete developer documentation for the real-time chat feature across all repos
 3. [Complete File Map](#section-3-complete-file-map)
 4. [Local Development Setup](#section-4-local-development-setup)
 5. [Environment Variables Reference](#section-5-environment-variables-reference)
-6. [Development Deployment](#section-6-development-deployment)
+6. [Dev and Staging Environments](#section-6-dev-and-staging-environments)
 7. [Production Deployment](#section-7-production-deployment)
 8. [Pull Request Guidelines](#section-8-pull-request-guidelines)
 9. [Troubleshooting](#section-9-troubleshooting)
@@ -525,37 +525,39 @@ npm run dev
 
 ## Section 5: Environment Variables Reference
 
+In the Dev / Staging column, `<env>` is `dev` or `staging`. Those values come from the ops repo's `oracle/nonprod/make-env-files.mjs`.
+
 ### majestic-chat
 
-| Variable       | Required      | Description                       | Local Example                                        | Dev Example                             | Prod Example                                              |
-| -------------- | ------------- | --------------------------------- | ---------------------------------------------------- | --------------------------------------- | --------------------------------------------------------- |
-| `MONGODB_URI`  | ✅ Yes        | MongoDB connection string         | `mongodb+srv://user:pass@cluster.mongodb.net/dbname` | Same                                    | Same                                                      |
-| `JWT_SECRET`   | ✅ Yes        | JWT secret (MUST match server.me) | `<your-secret>`                                      | `<your-secret>`                         | `<your-secret>`                                           |
-| `PORT`         | No            | Server port                       | `3001`                                               | `3001`                                  | `3001`                                                    |
-| `CORS_ORIGIN`  | ✅ Yes (prod) | Allowed origins (comma-separated) | `http://localhost:3000,http://localhost:3001`        | `https://user.me.coderelix.in`          | `https://www.majesticescape.in,https://majesticescape.in` |
-| `REDIS_URL`    | No            | Redis connection for scaling      | `redis://localhost:6379`                             | Upstash `rediss://...` URL              | Upstash `rediss://...` URL                                |
-| `MAIN_API_URL` | No            | server.me API URL for validation  | `http://localhost:5005/api/v1`                       | `https://server.me.coderelix.in/api/v1` | `https://api.majesticescape.in/api/v1`                    |
-| `NODE_ENV`     | No            | Environment mode                  | `development`                                        | `development`                           | `production`                                              |
-| `LOG_LEVEL`    | No            | Logging verbosity                 | `debug`                                              | `info`                                  | `info`                                                    |
+| Variable       | Required      | Description                       | Local Example                                        | Dev / Staging Example                                                                       | Prod Example                                              |
+| -------------- | ------------- | --------------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `MONGODB_URI`  | ✅ Yes        | MongoDB connection string         | `mongodb+srv://user:pass@cluster.mongodb.net/dbname` | Own Atlas cluster, DB `majestic-chat`                                                       | Same                                                      |
+| `JWT_SECRET`   | ✅ Yes        | JWT secret (MUST match server.me) | `<your-secret>`                                      | `<your-secret>`                                                                             | `<your-secret>`                                           |
+| `PORT`         | No            | Server port                       | `3001`                                               | see ops `oracle/nonprod/make-env-files.mjs`                                                 | `3001`                                                    |
+| `CORS_ORIGIN`  | ✅ Yes (prod) | Allowed origins (comma-separated) | `http://localhost:3000,http://localhost:3001`        | `https://majestic-escape-<env>.duckdns.org,https://admin.majestic-escape-<env>.duckdns.org` | `https://www.majesticescape.in,https://majesticescape.in` |
+| `REDIS_URL`    | No            | Redis connection for scaling      | `redis://localhost:6379`                             | `redis://127.0.0.1:<port>` (own Redis)                                                      | Upstash `rediss://...` URL                                |
+| `MAIN_API_URL` | No            | server.me API URL for validation  | `http://localhost:5005/api/v1`                       | `http://127.0.0.1:<port>/api/v1` (own API)                                                  | `https://api.majesticescape.in/api/v1`                    |
+| `NODE_ENV`     | No            | Environment mode                  | `development`                                        | `production`                                                                                | `production`                                              |
+| `LOG_LEVEL`    | No            | Logging verbosity                 | `debug`                                              | not set                                                                                     | `info`                                                    |
 
 ### user.website
 
-| Variable                   | Required | Description             | Local Example                  | Dev Example                             | Prod Example                           |
-| -------------------------- | -------- | ----------------------- | ------------------------------ | --------------------------------------- | -------------------------------------- |
-| `NEXT_PUBLIC_CHAT_URL`     | ✅ Yes   | Chat server URL         | `http://localhost:3001`        | `https://chat.coderelix.in`             | `https://chat.majesticescape.in`       |
-| `NEXT_PUBLIC_API_BASE_URL` | ✅ Yes   | server.me API URL       | `http://localhost:5005/api/v1` | `https://server.me.coderelix.in/api/v1` | `https://api.majesticescape.in/api/v1` |
-| `JWT_SECRET`               | ✅ Yes   | JWT secret for NextAuth | `<nextauth-secret>`            | `<nextauth-secret>`                     | `<nextauth-secret>`                    |
+| Variable                   | Required | Description             | Local Example                  | Dev / Staging Example                                  | Prod Example                           |
+| -------------------------- | -------- | ----------------------- | ------------------------------ | ------------------------------------------------------ | -------------------------------------- |
+| `NEXT_PUBLIC_CHAT_URL`     | ✅ Yes   | Chat server URL         | `http://localhost:3001`        | `https://chat.majestic-escape-<env>.duckdns.org`       | `https://chat.majesticescape.in`       |
+| `NEXT_PUBLIC_API_BASE_URL` | ✅ Yes   | server.me API URL       | `http://localhost:5005/api/v1` | `https://api.majestic-escape-<env>.duckdns.org/api/v1` | `https://api.majesticescape.in/api/v1` |
+| `JWT_SECRET`               | ✅ Yes   | JWT secret for NextAuth | `<nextauth-secret>`            | `<nextauth-secret>`                                    | `<nextauth-secret>`                    |
 
 ⚠️ **Note**: user.website has its own `JWT_SECRET` for NextAuth, but the chat server uses server.me's `JWT_SECRET` for token verification. These are different secrets.
 
 ### server.me
 
-| Variable          | Required | Description           | Local Example                                        | Dev Example                 | Prod Example                     |
-| ----------------- | -------- | --------------------- | ---------------------------------------------------- | --------------------------- | -------------------------------- |
-| `JWT_SECRET`      | ✅ Yes   | JWT secret for auth   | `<your-secret>`                                      | `<your-secret>`             | `<your-secret>`                  |
-| `DB_URI`          | ✅ Yes   | MongoDB connection    | `mongodb+srv://user:pass@cluster.mongodb.net/dbname` | Same                        | Same                             |
-| `PORT`            | No       | Server port           | `5005`                                               | `5005`                      | `5005`                           |
-| `CHAT_SERVER_URL` | No       | Chat server reference | `http://localhost:3001`                              | `https://chat.coderelix.in` | `https://chat.majesticescape.in` |
+| Variable          | Required | Description           | Local Example                                        | Dev / Staging Example                       | Prod Example                     |
+| ----------------- | -------- | --------------------- | ---------------------------------------------------- | ------------------------------------------- | -------------------------------- |
+| `JWT_SECRET`      | ✅ Yes   | JWT secret for auth   | `<your-secret>`                                      | `<your-secret>`                             | `<your-secret>`                  |
+| `DB_URI`          | ✅ Yes   | MongoDB connection    | `mongodb+srv://user:pass@cluster.mongodb.net/dbname` | Own Atlas cluster, DB `master-db`           | Same                             |
+| `PORT`            | No       | Server port           | `5005`                                               | see ops `oracle/nonprod/make-env-files.mjs` | `5005`                           |
+| `CHAT_SERVER_URL` | No       | Chat server reference | `http://localhost:3001`                              | not set                                     | `https://chat.majesticescape.in` |
 
 ### admin.site
 
@@ -565,9 +567,9 @@ npm run dev
 
 ---
 
-## Section 6: Development Deployment (user.me.coderelix.in)
+## Section 6: Dev and Staging Environments
 
-The development copy this section described is not running now. Its chat server ran on Railway and its site on Vercel, and neither is used any more. Run the stack locally instead (Section 4). Production is described in Section 7.
+Dev and staging are always-on copies of the whole stack on the Oracle servers, each with its own database. The dev chat server runs at https://chat.majestic-escape-dev.duckdns.org and is deployed automatically from `development`. The staging chat server runs at https://chat.majestic-escape-staging.duckdns.org and is deployed automatically from `staging`. Their sites are the same addresses without `chat.` and ask for a login (ask the owner). Test accounts and limits are in `DEPLOYMENT_GUIDE.md`. For local work, run the stack locally (Section 4). Production is described in Section 7.
 
 ---
 

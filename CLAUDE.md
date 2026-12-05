@@ -6,7 +6,7 @@ Guidance for Claude Code when working in this repository.
 
 Real-time chat backend (and a thin client SDK) powering the in-app messaging between guests and hosts on the Majestic Escape platform. It is consumed by:
 
-- `user.website` (Next.js app at `majesticescape.in` and `user.me.coderelix.in`) — guest `/messages` and host `/host/inbox` pages
+- `user.website` (Next.js app at `majesticescape.in`; dev and staging at `majestic-escape-dev.duckdns.org` and `majestic-escape-staging.duckdns.org`): guest `/messages` and host `/host/inbox` pages
 - `majestic-escape-rag-ai-chat-widget` — uses the same socket infrastructure for the AI support `/support` namespace
 
 This is not a standalone product — every change here ripples into the consumers above.
