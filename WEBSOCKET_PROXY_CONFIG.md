@@ -2,6 +2,8 @@
 
 If you're using Nginx or another reverse proxy in front of the chat server, you need to configure it properly for WebSocket connections.
 
+Production uses Caddy on the Oracle servers, which passes WebSocket upgrades through on its own. Its config is in the private ops repo ([majestic-escape-ops, `oracle/caddy/chat.caddy`](https://github.com/Majestic-Escape/majestic-escape-ops/tree/main/oracle/caddy)). The Nginx notes below are for other setups.
+
 ## Nginx Configuration
 
 Add this to your Nginx server block:
@@ -56,14 +58,6 @@ location /socket.io/ {
 
 - Add your frontend domain to `CORS_ORIGIN` env variable
 - Example: `CORS_ORIGIN=https://your-domain.com,https://www.your-domain.com`
-
-## Vercel/Serverless Considerations
-
-If deploying the chat server to Vercel or similar serverless platforms:
-
-- WebSocket connections may not work due to function timeouts
-- Consider using a dedicated server (DigitalOcean, Railway, Render) for the chat server
-- Or use a managed WebSocket service (Pusher, Ably, etc.)
 
 ## Testing WebSocket Connection
 

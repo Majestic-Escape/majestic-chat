@@ -65,8 +65,8 @@ Default port: `3002` (overridable via `PORT`).
 Required:
 - `JWT_SECRET` — must equal `server.me`'s secret so user tokens validate.
 - `MONGODB_URI` — Atlas connection string. **Cluster + DB-name encode the env**:
-  - Prod   (Railway, `majesticescape.in`):     `…@majesticescapewebsite.nvgz1dl.mongodb.net/majestic-chat?…`
-  - Dev    (Railway, `user.me.coderelix.in`):  `…@majestic-escape.nk49u.mongodb.net/majestic-chat-dev?…`
+  - Prod   (Oracle, `majesticescape.in`):      `…@majesticescapewebsite.nvgz1dl.mongodb.net/majestic-chat?…`
+  - Dev    (staging, not running now):        `…@majestic-escape.nk49u.mongodb.net/majestic-chat-dev?…`
   - Local                                    : `…@majestic-escape.nk49u.mongodb.net/majestic-chat-localdev?…`
   - **Prod was migrated from `nk49u` → `nvgz1dl` on 2026-05-22** to put prod chat on the real prod cluster (same one as server.me prod), giving cluster-level isolation from dev/local — not just DB-name separation. Before the move, `nk49u/majestic-chat` had accumulated months of dev-era test conversations (pre-`-dev`/`-localdev` split) that surfaced on prod `/messages`; those were purged and the 6 real-property conversations were copied across as part of the migration.
 
@@ -111,7 +111,7 @@ The verified payload's `userId` becomes the actor for all downstream chat operat
 - **Unread totals** (`UnreadCountService.recalculateUnread`) are serialised per user+role — two concurrent sends to the same recipient cannot write an older aggregate last.
 - **Attachments are rejected** (`content.attachments` must be empty) until an upload path exists; legacy rows with attachments still render/quote.
 - **Every socket payload is validated with `safeParse` before any field is read** (ObjectId-shaped ids, `clientMessageId` ≤ 128 chars, `message:read` ≤ 200 ids). Malformed input answers `VALIDATION_ERROR` (ack for `message:send`, `error` event for the rest) and never throws. Catch blocks must not touch the raw payload.
-- **Rate limits are per process** (in-memory): 60 `message:send`/min/user, 300 light events (join/leave/typing/read)/min/user, 20 conversation creations/min/user. With N Railway replicas the effective limit is N× — acceptable for one replica; move the counters to Redis before scaling out.
+- **Rate limits are per process** (in-memory): 60 `message:send`/min/user, 300 light events (join/leave/typing/read)/min/user, 20 conversation creations/min/user. With N running copies the effective limit is N×. Production runs one live copy (me-b's standby starts only if me-a fails), so that is fine; move the counters to Redis before scaling out.
 - **Existence oracle**: unknown and foreign conversations answer the same `USER_NOT_PARTICIPANT` / 403 on join, send and REST; `message:read` silently ignores ids outside the conversation.
 - **Join / leave are serialised per socket** (`serial()` in `messageEvents.ts`) so room membership follows emission order; `typing:*` is only broadcast for rooms the socket has actually joined and never echoes to the typist's own sockets.
 - **Typing is throttled per user + conversation** (per process, `TYPING_THROTTLE_MS`, 3 s): every forwarded update is a Redis PUBLISH even with one instance, and the light budget alone let one client publish 300 a minute (~430k Upstash commands a day; the free tier is 500K a month). A `typing:start` inside the window is dropped (one after it goes out again: still typing); a `typing:stop` goes out only for a start that went out and was not stopped; a start right after a stop is **held to the end of the window**, not dropped (the site sends one start per burst, so a quick second message would otherwise show no "Typing…"), and a stop first cancels it. Extras are dropped silently, no error. Worst case 2 publishes per 3 s per user + conversation (`typing.throttle.test.ts`, `redis-cost.test.ts`).

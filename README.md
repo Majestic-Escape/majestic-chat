@@ -55,6 +55,12 @@ CORS_ORIGIN=https://www.majesticescape.in
 >
 > See `DEPLOYMENT_GUIDE.md` for the full rationale and per-deployment values.
 
+## Deploy
+
+Production runs on two Oracle Cloud servers in Mumbai (me-a and me-b) behind a free Oracle network load balancer, with Caddy handling HTTPS. The chat server runs as a systemd service: live on me-a, with a standby on me-b. Every commit pushed to `master` is built and released automatically within a few minutes by `me-autodeploy`. Settings and secrets live on the servers in `/etc/majestic/chat.env`, not in this repo.
+
+See `DEPLOYMENT_GUIDE.md`, and the private ops repo [majestic-escape-ops, `oracle/`](https://github.com/Majestic-Escape/majestic-escape-ops/tree/main/oracle) for server setup, rollback and auto-deploy.
+
 ## Documentation
 
 See `monorepo-prompt-roadmap.md` for complete implementation guide.

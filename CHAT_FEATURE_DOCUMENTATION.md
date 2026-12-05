@@ -533,7 +533,7 @@ npm run dev
 | `JWT_SECRET`   | ✅ Yes        | JWT secret (MUST match server.me) | `<your-secret>`                                      | `<your-secret>`                         | `<your-secret>`                                           |
 | `PORT`         | No            | Server port                       | `3001`                                               | `3001`                                  | `3001`                                                    |
 | `CORS_ORIGIN`  | ✅ Yes (prod) | Allowed origins (comma-separated) | `http://localhost:3000,http://localhost:3001`        | `https://user.me.coderelix.in`          | `https://www.majesticescape.in,https://majesticescape.in` |
-| `REDIS_URL`    | No            | Redis connection for scaling      | `redis://localhost:6379`                             | `redis://...railway.internal:6379`      | `redis://...railway.internal:6379`                        |
+| `REDIS_URL`    | No            | Redis connection for scaling      | `redis://localhost:6379`                             | Upstash `rediss://...` URL              | Upstash `rediss://...` URL                                |
 | `MAIN_API_URL` | No            | server.me API URL for validation  | `http://localhost:5005/api/v1`                       | `https://server.me.coderelix.in/api/v1` | `https://api.majesticescape.in/api/v1`                    |
 | `NODE_ENV`     | No            | Environment mode                  | `development`                                        | `development`                           | `production`                                              |
 | `LOG_LEVEL`    | No            | Logging verbosity                 | `debug`                                              | `info`                                  | `info`                                                    |
@@ -567,84 +567,7 @@ npm run dev
 
 ## Section 6: Development Deployment (user.me.coderelix.in)
 
-### Step 1: Deploy majestic-chat Server
-
-**Option A: Railway (Recommended)**
-
-1. Push majestic-chat to GitHub
-2. Go to [railway.app](https://railway.app) and create new project
-3. Select "Deploy from GitHub repo"
-4. Choose the majestic-chat repository
-5. Set root directory to `packages/server`
-6. Add environment variables:
-
-```env
-MONGODB_URI=<your-mongodb-connection-string>
-JWT_SECRET=<your-jwt-secret-matching-server-me>
-CORS_ORIGIN=https://user.me.coderelix.in
-MAIN_API_URL=https://server.me.coderelix.in/api/v1
-NODE_ENV=production
-PORT=3001
-```
-
-7. Add Redis service in Railway (click "New" → "Database" → "Redis")
-8. Copy Redis URL to `REDIS_URL` environment variable
-9. Deploy and note the generated URL (e.g., `majestic-chat-dev.up.railway.app`)
-
-### Step 2: Configure DNS for Chat Subdomain
-
-Add DNS record for `chat.coderelix.in`:
-
-| Type  | Name | Value                              |
-| ----- | ---- | ---------------------------------- |
-| CNAME | chat | `majestic-chat-dev.up.railway.app` |
-
-### Step 3: Set Environment Variables for Dev
-
-**user.website (Vercel/hosting platform):**
-
-```env
-NEXT_PUBLIC_CHAT_URL=https://chat.coderelix.in
-```
-
-**majestic-chat (Railway):**
-
-```env
-CORS_ORIGIN=https://user.me.coderelix.in,https://admin.me.coderelix.in
-```
-
-### Step 4: Deploy user.website Changes
-
-```bash
-cd user.website
-git add .
-git commit -m "feat: add chat feature integration"
-git push origin main
-# Vercel will auto-deploy
-```
-
-### Step 5: Deploy server.me Changes
-
-```bash
-cd server.me
-git add .
-git commit -m "feat: add chat server URL config"
-git push origin main
-# Deploy to your hosting platform
-```
-
-### Step 6: Verification Checklist
-
-✅ **Dev Deployment Checklist:**
-
-- [ ] Chat server health check: `curl https://chat.coderelix.in/health`
-- [ ] WebSocket connection: Open browser console on user.me.coderelix.in, check for "Socket connected"
-- [ ] Create conversation: Click "Message Host" on a property
-- [ ] Send message: Type and send a test message
-- [ ] Receive message: Open in another browser/incognito, verify message appears
-- [ ] Read receipts: Verify double-check appears when message is read
-- [ ] Content moderation: Try sending a phone number, should be blocked
-- [ ] Host inbox: Log in as host, check /host/inbox shows guest messages
+The development copy this section described is not running now. Its chat server ran on Railway and its site on Vercel, and neither is used any more. Run the stack locally instead (Section 4). Production is described in Section 7.
 
 ---
 
@@ -671,73 +594,19 @@ mongodump --uri="<your-mongodb-uri>" --collection=conversations --out=backup/
 mongodump --uri="<your-mongodb-uri>" --collection=messages --out=backup/
 ```
 
-### Step 2: Deploy Chat Server to Production
+### Step 2: Deploy
 
-**Railway Production Setup:**
+Production runs on two Oracle Cloud servers in Mumbai (me-a and me-b) behind a free Oracle network load balancer, with Caddy handling HTTPS. Each app deploys itself: every commit pushed to its production branch is built and released to the servers within a few minutes by `me-autodeploy`.
 
-1. Create new Railway project for production (separate from dev)
-2. Deploy from same GitHub repo
-3. Set production environment variables:
+| App           | Production branch                                                     |
+| ------------- | --------------------------------------------------------------------- |
+| majestic-chat | `master`                                                              |
+| user.website  | `cdrx/user/phase-1` (changes reach it through `dev`, `dev-deployment`) |
+| server.me     | `cdrx/server/phase-1` (same flow)                                     |
 
-```env
-MONGODB_URI=<your-production-mongodb-uri>
-JWT_SECRET=<your-jwt-secret-matching-server-me>
-CORS_ORIGIN=https://www.majesticescape.in,https://majesticescape.in,https://admin.majesticescape.in
-MAIN_API_URL=https://api.majesticescape.in/api/v1
-NODE_ENV=production
-PORT=3001
-LOG_LEVEL=info
-```
+Settings live on the servers in `/etc/majestic/chat.env`, `site.env` and `api.env`, not in the repos. The chat values are in `DEPLOYMENT_GUIDE.md`. Server setup, rollback and auto-deploy are in the private ops repo: [majestic-escape-ops, `oracle/`](https://github.com/Majestic-Escape/majestic-escape-ops/tree/main/oracle).
 
-4. Add Redis service for production
-5. Note the production URL
-
-### Step 3: Configure Production DNS
-
-Add DNS record for `chat.majesticescape.in`:
-
-| Type  | Name | Value                           |
-| ----- | ---- | ------------------------------- |
-| CNAME | chat | `<your-railway-production-url>` |
-
-⚠️ **Wait for DNS propagation (up to 24 hours)**
-
-### Step 4: Set Production Environment Variables
-
-**user.website (Production):**
-
-```env
-NEXT_PUBLIC_CHAT_URL=https://chat.majesticescape.in
-```
-
-**majestic-chat (Production):**
-
-```env
-CORS_ORIGIN=https://www.majesticescape.in,https://majesticescape.in
-```
-
-### Step 5: Deploy Frontend Changes
-
-```bash
-cd user.website
-git checkout main
-git pull origin main
-# Ensure NEXT_PUBLIC_CHAT_URL is set in production env
-git push origin main
-# Production deployment triggers
-```
-
-### Step 6: Deploy Backend Changes
-
-```bash
-cd server.me
-git checkout main
-git pull origin main
-git push origin main
-# Production deployment triggers
-```
-
-### Step 7: Post-Deployment Verification
+### Step 3: Post-Deployment Verification
 
 ✅ **Production Verification Checklist:**
 
@@ -755,24 +624,13 @@ git push origin main
 - [ ] Test on mobile device
 - [ ] Check error tracking dashboard
 
-### Step 8: Rollback Procedure
+### Step 4: Rollback Procedure
 
 ⚠️ **If something fails:**
 
-**Rollback Chat Server:**
+**Rollback Chat Server:** revert the bad commit on `master`. The revert deploys itself. The ops README explains how to switch back to an older release by hand.
 
-```bash
-# Railway: Use the "Rollback" button in deployment history
-# Or redeploy previous commit
-```
-
-**Rollback user.website:**
-
-```bash
-cd user.website
-git revert HEAD
-git push origin main
-```
+**Rollback user.website:** revert the bad commit on its production branch, `cdrx/user/phase-1`. The revert deploys itself.
 
 **Disable Chat Feature (Emergency):**
 
@@ -795,7 +653,7 @@ git push origin main
 
 1. **Uptime monitoring**: UptimeRobot or similar for `https://chat.majesticescape.in/health`
 2. **Error tracking**: Sentry for both chat server and frontend
-3. **Logs**: Railway provides built-in logging
+3. **Logs**: `journalctl -u me-chat` on the server running the chat (me-a, or me-b after a failover)
 4. **Alerts**: Set up alerts for:
    - Server downtime
    - High error rates
@@ -1077,54 +935,19 @@ npm install
 # Start development server
 npm run dev
 
-# Start production server
+# Start production server (old script name; it runs node index.js)
 npm run railway
 ```
 
-### Development Deployment
+### Deployment
 
-```bash
-# Deploy chat server to Railway
-cd majestic-chat
-git add .
-git commit -m "feat: chat feature update"
-git push origin main
-# Railway auto-deploys from main branch
-
-# Deploy user.website to Vercel
-cd user.website
-git add .
-git commit -m "feat: chat integration update"
-git push origin main
-# Vercel auto-deploys from main branch
-
-# Deploy server.me
-cd server.me
-git add .
-git commit -m "chore: update chat config"
-git push origin main
-```
-
-### Production Deployment
-
-```bash
-# Same as development, but ensure:
-# 1. Environment variables are set for production
-# 2. CORS_ORIGIN includes production domains
-# 3. NODE_ENV=production
-```
+Merging to a production branch deploys it (majestic-chat `master`, user.website `cdrx/user/phase-1`, server.me `cdrx/server/phase-1`). See Section 7, Step 2.
 
 ### Logs and Debugging
 
 ```bash
-# Railway logs
-railway logs
-
-# Docker logs (if using Docker)
-docker logs majestic-chat-server
-
-# Heroku logs (if using Heroku)
-heroku logs --tail
+# Chat server logs (on the server running the chat: me-a, or me-b after a failover)
+journalctl -u me-chat
 
 # Check chat server health
 curl https://chat.majesticescape.in/health
@@ -1157,17 +980,14 @@ db.conversations.countDocuments()
 ### Emergency Commands
 
 ```bash
-# Stop chat server (Railway)
-# Use Railway dashboard -> Settings -> Delete service
-
-# Rollback deployment (Railway)
-# Use Railway dashboard -> Deployments -> Rollback
+# Roll back: revert the bad commit on master (it deploys itself),
+# or switch to an older release by hand (ops repo, oracle/README.md)
 
 # Clear Redis cache (if needed)
 redis-cli FLUSHALL
 
-# Force disconnect all sockets (restart server)
-# Redeploy the chat server
+# Force disconnect all sockets: restart the server on me-a
+sudo systemctl restart me-chat
 ```
 
 ---
@@ -1176,9 +996,9 @@ redis-cli FLUSHALL
 
 - **majestic-chat README**: `majestic-chat/README.md`
 - **Integration Guide**: `majestic-chat/INTEGRATION_GUIDE.md`
-- **Deployment Guide**: `majestic-chat/DEPLOYMENT.md`
+- **Deployment Guide**: `majestic-chat/DEPLOYMENT_GUIDE.md`
 - **Socket.io Documentation**: https://socket.io/docs/v4/
-- **Railway Documentation**: https://docs.railway.app/
+- **Server setup, rollback and auto-deploy**: private ops repo [majestic-escape-ops, `oracle/`](https://github.com/Majestic-Escape/majestic-escape-ops/tree/main/oracle)
 
 ---
 

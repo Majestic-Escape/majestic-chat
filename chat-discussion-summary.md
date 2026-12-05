@@ -1,5 +1,7 @@
 # MajesticEscape Chat System - Complete Discussion Summary
 
+> **Historical (January 2026).** The hosting described below (Vercel for the site, Railway for the chat server) is no longer used. Since 2026-12-05 everything runs on our Oracle servers; see `DEPLOYMENT_GUIDE.md`.
+
 ## Document Created: January 2026
 ## Purpose: Summary of all discussions for building a real-time chat system
 
