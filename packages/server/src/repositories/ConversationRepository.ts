@@ -71,17 +71,15 @@ export class ConversationRepository {
     await cacheDel(this.convKey(id));
   }
 
+  private listKeys(userIds: string[]): string[] {
+    return userIds.flatMap((userId) => [this.convListKey(userId), this.convListRoleKey(userId, 'host'), this.convListRoleKey(userId, 'guest')]);
+  }
+
   /**
    * Invalidate conversation list cache for specific user(s).
    */
   private async invalidateConvList(...userIds: string[]): Promise<void> {
-    const keys: string[] = [];
-    for (const userId of userIds) {
-      keys.push(this.convListKey(userId));
-      keys.push(this.convListRoleKey(userId, 'host'));
-      keys.push(this.convListRoleKey(userId, 'guest'));
-    }
-    await cacheDel(...keys);
+    await cacheDel(...this.listKeys(userIds));
   }
 
   // ─── CRUD Operations ──────────────────────────────────────────
@@ -115,7 +113,7 @@ export class ConversationRepository {
    * Find conversation by ID — Redis-cached.
    * Cache key: conv:{id}, TTL: 10 minutes.
    */
-  async findById(id: string): Promise<Conversation | null> {
+  async findById(id: string, fill = true): Promise<Conversation | null> {
     try {
       // 1. Check Redis cache (optional — a miss when Redis is unavailable)
       const cached = await cacheGet(this.convKey(id));
@@ -130,8 +128,9 @@ export class ConversationRepository {
       const result = this.transformDocument(conversation);
 
       // 3. Cache for next time — off the response's critical path (the helper
-      // swallows failures and heals skipped writes itself)
-      void cacheSetEx(this.convKey(id), CONV_TTL, JSON.stringify(result));
+      // swallows failures and heals skipped writes itself). Not for a caller
+      // about to change it (fill = false): a send drops this key right after.
+      if (fill) void cacheSetEx(this.convKey(id), CONV_TTL, JSON.stringify(result));
 
       return result;
     } catch (error) {
@@ -261,12 +260,11 @@ export class ConversationRepository {
   // ─── Write Operations (with cache invalidation) ──────────────
 
   /**
-   * Drop the Redis copies of a conversation and its participants' lists after
-   * the document changed elsewhere (e.g. inside a message transaction).
+   * Drop the Redis copies of a conversation and these users' lists after the
+   * document changed elsewhere (a message transaction, a read receipt): one DEL.
    */
   async invalidateAfterMessage(conversationId: string, participantUserIds: string[]): Promise<void> {
-    await this.invalidateConv(conversationId);
-    if (participantUserIds.length > 0) await this.invalidateConvList(...participantUserIds);
+    await cacheDel(this.convKey(conversationId), ...this.listKeys(participantUserIds));
   }
 
   async updateLastMessage(conversationId: string, lastMessage: LastMessage, participantUserIds?: string[]): Promise<void> {
@@ -366,10 +364,7 @@ export class ConversationRepository {
         if (cas.matchedCount > 0) {
           const converged = cas.modifiedCount > 0;
           this.logger.debug({ conversationId, userId, seen, newlyRead, truth, converged }, 'Unread count converged to the readBy truth');
-          if (converged) {
-            await this.invalidateConv(conversationId);
-            await this.invalidateConvList(userId);
-          }
+          if (converged) await this.invalidateAfterMessage(conversationId, [userId]);
           return converged;
         }
         // the counter moved while the truth was being counted: fall through to the relative update
@@ -391,10 +386,7 @@ export class ConversationRepository {
 
       this.logger.debug({ conversationId, userId, newlyRead, truth, changed }, 'Unread count updated by read receipt');
 
-      if (changed) {
-        await this.invalidateConv(conversationId);
-        await this.invalidateConvList(userId);
-      }
+      if (changed) await this.invalidateAfterMessage(conversationId, [userId]);
       return changed;
     } catch (error) {
       this.logger.error({ error, conversationId, userId }, 'Error resetting unread count');

@@ -65,7 +65,7 @@ export class ChatService {
    *    touched. `recipientInfo` is still filled so the caller re-broadcasts —
    *    delivery to the other party is at-least-once and clients de-duplicate.
    */
-  async sendMessage(params: SendMessageParams): Promise<{ message: Message; recipientInfo: Array<{ userId: string; role: string }>; created: boolean }> {
+  async sendMessage(params: SendMessageParams): Promise<{ message: Message; recipientInfo: Array<{ userId: string; role: string; totalUnread?: number }>; created: boolean }> {
     try {
       // Validate params
       const validated = SendMessageParamsSchema.parse(params);
@@ -74,7 +74,8 @@ export class ChatService {
       // Verify the conversation exists AND the sender is a participant. One
       // answer for both failures: a caller must not be able to tell a foreign
       // conversation from a non-existent one (no existence oracle on ids).
-      const conversation = await this.conversationRepo.findById(validated.conversationId);
+      // No cache fill on a miss: a stored message drops conv:<id> right after.
+      const conversation = await this.conversationRepo.findById(validated.conversationId, false);
       const isParticipant = !!conversation && conversation.participants.some(p => p.userId === validated.senderId);
       if (!conversation || !isParticipant) {
         throw ChatError.userNotParticipant();
@@ -170,21 +171,24 @@ export class ChatService {
       }
 
       // Redis: drop the cached conversation/lists and recompute unread totals
-      // (idempotent recomputes from Mongo, outside the transaction)
+      // (idempotent recomputes from Mongo, outside the transaction). The totals
+      // go back to the caller for the unread:update push (no second read).
       const participantUserIds = conversation.participants.map(p => p.userId);
       await this.conversationRepo.invalidateAfterMessage(validated.conversationId, participantUserIds);
+      const recipientInfo: Array<{ userId: string; role: string; totalUnread: number }> = [];
       for (const recipient of recipients) {
-        await this.unreadCountService.recalculateUnread(
+        const totalUnread = await this.unreadCountService.recalculateUnread(
           recipient.userId,
           recipient.role as 'host' | 'guest'
         );
+        recipientInfo.push({ ...recipient, totalUnread });
       }
 
       // Emit event
       this.eventEmitter.emit('message:created', { message, conversation });
 
       this.logger.info({ messageId: message.id }, 'Message sent successfully');
-      return { message, recipientInfo: recipients, created: true };
+      return { message, recipientInfo, created: true };
     } catch (error) {
       logFailure(this.logger, error, {}, 'Error sending message', 'debug');
       throw error;
