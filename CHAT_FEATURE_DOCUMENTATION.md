@@ -598,11 +598,11 @@ mongodump --uri="<your-mongodb-uri>" --collection=messages --out=backup/
 
 Production runs on two Oracle Cloud servers in Mumbai (me-a and me-b) behind a free Oracle network load balancer, with Caddy handling HTTPS. Each app deploys itself: every commit pushed to its production branch is built and released to the servers within a few minutes by `me-autodeploy`.
 
-| App           | Production branch                                                     |
-| ------------- | --------------------------------------------------------------------- |
-| majestic-chat | `master`                                                              |
-| user.website  | `cdrx/user/phase-1` (changes reach it through `dev`, `dev-deployment`) |
-| server.me     | `cdrx/server/phase-1` (same flow)                                     |
+| App           | Production branch |
+| ------------- | ----------------- |
+| majestic-chat | `production`      |
+| user.website  | `production`      |
+| server.me     | `production`      |
 
 Settings live on the servers in `/etc/majestic/chat.env`, `site.env` and `api.env`, not in the repos. The chat values are in `DEPLOYMENT_GUIDE.md`. Server setup, rollback and auto-deploy are in the private ops repo: [majestic-escape-ops, `oracle/`](https://github.com/Majestic-Escape/majestic-escape-ops/tree/main/oracle).
 
@@ -628,9 +628,9 @@ Settings live on the servers in `/etc/majestic/chat.env`, `site.env` and `api.en
 
 ⚠️ **If something fails:**
 
-**Rollback Chat Server:** revert the bad commit on `master`. The revert deploys itself. The ops README explains how to switch back to an older release by hand.
+**Rollback Chat Server:** revert the bad commit on `production`. The revert deploys itself. The ops README explains how to switch back to an older release by hand.
 
-**Rollback user.website:** revert the bad commit on its production branch, `cdrx/user/phase-1`. The revert deploys itself.
+**Rollback user.website:** revert the bad commit on its `production` branch. The revert deploys itself.
 
 **Disable Chat Feature (Emergency):**
 
@@ -941,7 +941,7 @@ npm run railway
 
 ### Deployment
 
-Merging to a production branch deploys it (majestic-chat `master`, user.website `cdrx/user/phase-1`, server.me `cdrx/server/phase-1`). See Section 7, Step 2.
+Merging to a production branch deploys it (`production` in majestic-chat, user.website and server.me). See Section 7, Step 2.
 
 ### Logs and Debugging
 

@@ -18,7 +18,7 @@ majestic-chat/                    # NEW REPO
 
 ## 🔧 Server Setup
 
-Production runs on our two Oracle servers (me-a live, me-b standby) at `chat.majesticescape.in`, behind Caddy. Every commit on `master` is deployed automatically by `me-autodeploy`. Details: `DEPLOYMENT_GUIDE.md`.
+Production runs on our two Oracle servers (me-a live, me-b standby) at `chat.majesticescape.in`, behind Caddy. Every commit on `production` is deployed automatically by `me-autodeploy`. Details: `DEPLOYMENT_GUIDE.md`.
 
 ### 1. Environment Variables
 
